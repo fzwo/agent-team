@@ -17,7 +17,7 @@ Project-specific values (viewports, dev ports, database names, deploy commands, 
 | `staging` | Deploying to or running tests against the shared staging environment |
 | `ui` | Only when a headed browser or screen recording is used on a shared Mac |
 
-Prefer a per-worktree port and a per-worktree database (a schema or a database named after the branch) over the shared one, so builder subagents do not contend at all.
+Prefer a per-worktree port and a private database per agent (a schema or a database named after the agent, `<app>_<agent name>`) over the shared one, so builder subagents do not contend at all. Set it in the environment in front of the command (`DATABASE_URL=… manage.py test --noinput`), never through a settings option: one project's `manage.py` read its settings before it parsed argv, a reviewer's "private settings" option did nothing, and its mutation runs used the shared test database for twenty minutes without the lock while two builders' suites failed on it (2026-11-27). The guard cannot see this, since the command looked private; the brief's `Test database:` line says how a private one is had on this project, and the `db:<name>` lock stays for the runs that must share one.
 
 ## Disk
 
@@ -33,7 +33,7 @@ Keep at least 10 GB free; check at shift start. Build output, container images a
 
 By default on the agent Mac, like every other project: the hosts, locks, watcher and per-folder memory are built and tested there, and a shift can run all night. Production is Linux, so the distance is closed the way human Mac developers close it: the app and its tests run inside a Linux container on the Mac (a light Docker runtime), the reviewer observes them there, and a green Linux CI run on GitHub is a condition for merging. Deploys run from GitHub Actions with the secrets kept there, never from the Mac. Install the stack's tools on the Mac under the usual rules.
 
-A cloud session is the fallback (the Mac is busy, or ad hoc work). It cannot reach the Mac; the lock then applies only to what the session itself shares (its container's ports and databases are its own) and to shared services (`staging`).
+A cloud session is the fallback (the Mac is busy, or ad hoc work). It cannot reach the Mac; the lock then applies only to what the session itself shares (its container's ports and databases are its own, but its own subagents share them: three of one cloud session's agents contended on one test database, so the private database per agent applies there too) and to shared services (`staging`).
 
 ## Verification
 
