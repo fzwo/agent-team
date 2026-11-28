@@ -64,10 +64,14 @@ esac
 poll="${PR_MERGE_POLL:-5}"
 # Every refusal prints its reason, then a last line that says REFUSED, and exits 1: a shift once read only the last line
 # of the output, took the refusal for a merge, and closed the issue.
-refuse() { echo "pr-merge.sh: refusing: $1" >&2; echo "pr-merge.sh: REFUSED #$pr; nothing merged, nothing to say on the issue yet." >&2; exit 1; }
+# The last line's tail is for the reader about to report: by default the issue gets no comment yet; a PR merged earlier
+# has had its merge and its comment, so that case says so instead (the Mac's note on 0.4.51; the second argument starts
+# with its own punctuation, so the line reads once).
+refuse() { echo "pr-merge.sh: refusing: $1" >&2; echo "pr-merge.sh: REFUSED #$pr; nothing merged${2:-, nothing to say on the issue yet}." >&2; exit 1; }
 # The PR's state as `gh pr view` named it: MERGED, OPEN or CLOSED.
 pr_state() { gh api "repos/{owner}/{repo}/pulls/$1" --jq 'if .merged then "MERGED" else (.state | ascii_upcase) end'; }
 state=$(pr_state "$pr") || { echo "pr-merge.sh: cannot read #$pr" >&2; exit 1; }
+if [ "$state" = MERGED ]; then refuse "#$pr is MERGED, not OPEN; nothing to merge" " by this run: #$pr was merged earlier and nothing changed"; fi
 [ "$state" = OPEN ] || refuse "#$pr is ${state:-unreadable}, not OPEN; nothing to merge"
 base=$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq .base.ref) || base=""; head=$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq .head.ref) || head=""
 [ -n "$base" ] && [ -n "$head" ] || { echo "pr-merge.sh: cannot read the branches of #$pr" >&2; exit 1; }

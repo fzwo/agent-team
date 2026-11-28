@@ -1427,8 +1427,9 @@ JSON
   reset_stub() { rm -f "$mg/stub/"*; echo OPEN > "$mg/stub/state"; echo MERGEABLE > "$mg/stub/mergeable"; cp "$mg/pulls.json" "$mg/stub/pulls.json"; }
   pm() { ( cd "$mg/co" && STUB="$mg/stub" PR_MERGE_POLL=0 PATH="$mg/bin:$PATH" bash "$here/scripts/pr-merge.sh" "$@" ); }
   reset_stub; echo MERGED > "$mg/stub/state"; out=$(pm 7 2>&1); rc=$?; check "merge: a PR that is not OPEN is refused, exit 1" $rc 1
-  [ "$(printf '%s\n' "$out" | tail -1)" = "pr-merge.sh: REFUSED #7; nothing merged, nothing to say on the issue yet." ] && ok "merge: the not-OPEN refusal ends on the REFUSED line too (review 68)" || bad "not-OPEN last line: $(printf '%s\n' "$out" | tail -1)"
+  [ "$(printf '%s\n' "$out" | tail -1)" = "pr-merge.sh: REFUSED #7; nothing merged by this run: #7 was merged earlier and nothing changed." ] && ok "merge: the already-MERGED refusal ends on the REFUSED line, saying the merge is in the past (review 68, 0.4.52)" || bad "MERGED last line: $(printf '%s\n' "$out" | tail -1)"
   reset_stub; echo CLOSED > "$mg/stub/state"; out=$(pm 7 2>&1); printf '%s' "$out" | grep -q "is CLOSED, not OPEN" && ! grep -q "pulls/7/merge" "$mg/stub/calls" && ok "merge: a closed PR: the message says so and nothing is merged" || bad "closed PR: $out"
+  [ "$(printf '%s\n' "$out" | tail -1)" = "pr-merge.sh: REFUSED #7; nothing merged, nothing to say on the issue yet." ] && ok "merge: the CLOSED refusal keeps the default tail (the issue gets no comment yet)" || bad "CLOSED last line: $(printf '%s\n' "$out" | tail -1)"
   # main moves past the branch by a document only: the merge goes on and says so (a shift was refused six times for state-file commits).
   ( cd "$mg/other" && gitm pull -q --ff-only origin main && mkdir -p .agent-team design && echo s > .agent-team/state.md && echo d > design/DESIGN.md && echo n > NOTES.md && gitm add -A && gitm commit -q -m docs && gitm push -q origin HEAD:main )
   reset_stub; out=$(pm 7 --dry-run 2>&1); rc=$?
