@@ -1,6 +1,10 @@
 #!/bin/bash
 # Clean up after a PR, but only once GitHub shows it MERGED.
-#   pr-cleanup.sh <pr-number> [--worktree PATH] [--also EXACT_PATH]...
+#   pr-cleanup.sh <pr-number | head-branch> [--worktree PATH] [--also EXACT_PATH]...
+# A branch name is resolved to the one merged PR whose head it is (as pr-merge.sh resolves an open one's); none refuses
+# and says what the script expects, more than one refuses and asks for the number, and a name that an open PR still
+# carries refuses too. A number is taken as given, so a branch named like a number is given as its PR's number; the
+# number form has no open-PR check of its own (open), so give a number only for a branch no open PR uses.
 # Removes: the worktree (if given and registered), the local branch, the remote branch,
 # and each --also path exactly as given (no globs, no parents of the repo, never $HOME or /).
 # Before a worktree is removed, an executable .agent-team/hooks/worktree-removed in the main
@@ -11,7 +15,7 @@
 # which a cloud session's gh cannot reach (HTTP 403, 2026-11).
 set -eu
 pr="${1:-}"; shift || true
-[ -n "$pr" ] || { echo "usage: pr-cleanup.sh <pr-number> [--worktree PATH] [--also PATH]..." >&2; exit 1; }
+[ -n "$pr" ] || { echo "usage: pr-cleanup.sh <pr-number | head-branch> [--worktree PATH] [--also PATH]..." >&2; exit 1; }
 # Paths are made absolute against the caller's directory here, before the script moves to the
 # main checkout; otherwise a relative path from inside a worktree would resolve against the wrong tree.
 abs_arg() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
@@ -24,6 +28,21 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+case "$pr" in *[!0-9]*)   # a branch name: its one merged PR (a shift gave the branch and saw only gh's 404 in 0.4.46)
+  # Merged PRs are closed ones with merged_at set; the list is this repository's own PRs (a fork's PR with the same head
+  # name is another repository's; a deleted fork's head.repo is null). The name reaches jq through the environment, not as
+  # program text, so a name holding jq syntax cannot select another PR (gh's jq resolves `env.NAME`). A gh failure is
+  # not "no PR": gh's message stays visible and the script stops.
+  nums=$(PR_BRANCH="$pr" gh api "repos/{owner}/{repo}/pulls?state=closed&per_page=100" --paginate --jq '.[] | select(.head.ref == env.PR_BRANCH and .head.repo != null and .head.repo.full_name == .base.repo.full_name and .merged_at != null) | .number') || { echo "pr-cleanup: cannot list the merged PRs for branch '$pr'; see gh's message above. Nothing removed." >&2; exit 1; }
+  case "$(printf '%s\n' "$nums" | grep -c .)" in
+    0) echo "pr-cleanup: no merged PR has the head branch '$pr'; it expects a PR number or the head branch of a merged PR. Nothing removed." >&2; exit 1 ;;
+    1) # The same head name may carry a later PR that is still open (a reused branch name): deleting the branch would close it.
+       open_nums=$(PR_BRANCH="$pr" gh api "repos/{owner}/{repo}/pulls?state=open&per_page=100" --paginate --jq '.[] | select(.head.ref == env.PR_BRANCH and .head.repo != null and .head.repo.full_name == .base.repo.full_name) | .number') || { echo "pr-cleanup: cannot list the open PRs for branch '$pr'; see gh's message above. Nothing removed." >&2; exit 1; }
+       if [ -n "$open_nums" ]; then echo "pr-cleanup: branch $pr is merged PR #$nums, but open PR $(printf '%s\n' "$open_nums" | sed 's/^/#/' | tr '\n' ' ' | sed 's/ $//') has the same head branch; deleting it would close that PR. Nothing removed." >&2; exit 1; fi
+       echo "pr-cleanup: branch $pr is #$nums"; pr="$nums" ;;
+    *) echo "pr-cleanup: more than one merged PR has the head branch '$pr' ($(printf '%s\n' "$nums" | tr '\n' ' ' | sed 's/ $//')); give the number. Nothing removed." >&2; exit 1 ;;
+  esac ;;
+esac
 state=$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq 'if .merged then "MERGED" else (.state | ascii_upcase) end')
 branch=$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq .head.ref)
 if [ "$state" != "MERGED" ]; then

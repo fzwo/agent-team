@@ -837,6 +837,66 @@ esac
 GH
   out=$(cd "$work/pc/repo" && PATH="$work/pc/bin:$PATH" bash "$here/scripts/pr-cleanup.sh" 15 2>&1); rc=$?
   [ $rc = 1 ] && printf '%s' "$out" | grep -q "PR #15 is OPEN, not MERGED. Nothing removed" && git -C "$work/pc/repo" show-ref --verify --quiet refs/heads/feature2 && ok "cleanup: an open PR removes nothing, read through the real filter" || bad "open PR gate: rc=$rc $out"
+  # A branch name resolves to its merged PR (0.4.50: a shift gave pr-cleanup.sh a branch and saw only gh's 404). The stub
+  # holds the closed PRs as JSON and runs the script's own filter, with the name in the environment as the script passes it:
+  # a fork's merged PR and a closed-unmerged PR with the same head name are not it; two merged ones are ambiguous.
+  ( cd "$work/pc/repo" && for b in merged-a merged-b merged-c merged-d; do git checkout -q -b $b && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m $b && git push -q origin $b 2>/dev/null; done; git checkout -q main )
+  cat > "$work/pc/closed.json" <<'JSON'
+[{"number":16,"state":"closed","merged_at":"2026-11-28T10:00:00Z","head":{"ref":"merged-a","repo":{"full_name":"o/r"}},"base":{"repo":{"full_name":"o/r"}}},
+ {"number":17,"state":"closed","merged_at":null,"head":{"ref":"merged-b","repo":{"full_name":"o/r"}},"base":{"repo":{"full_name":"o/r"}}},
+ {"number":18,"state":"closed","merged_at":"2026-11-28T10:00:00Z","head":{"ref":"merged-b","repo":{"full_name":"fork/r"}},"base":{"repo":{"full_name":"o/r"}}},
+ {"number":19,"state":"closed","merged_at":"2026-11-28T10:00:00Z","head":{"ref":"merged-b","repo":null},"base":{"repo":{"full_name":"o/r"}}},
+ {"number":20,"state":"closed","merged_at":"2026-11-28T09:00:00Z","head":{"ref":"merged-c","repo":{"full_name":"o/r"}},"base":{"repo":{"full_name":"o/r"}}},
+ {"number":21,"state":"closed","merged_at":"2026-11-28T10:00:00Z","head":{"ref":"merged-c","repo":{"full_name":"o/r"}},"base":{"repo":{"full_name":"o/r"}}},
+ {"number":22,"state":"closed","merged_at":"2026-11-28T10:00:00Z","head":{"ref":"merged-d","repo":{"full_name":"o/r"}},"base":{"repo":{"full_name":"o/r"}}},
+ {"number":25,"state":"closed","merged_at":"2026-11-28T10:00:00Z","head":{"ref":"open-broken","repo":{"full_name":"o/r"}},"base":{"repo":{"full_name":"o/r"}}},
+ {"number":26,"state":"closed","merged_at":"2026-11-28T10:00:00Z","head":{"ref":"merged-e\" or .number == 23 or \"","repo":{"full_name":"o/r"}},"base":{"repo":{"full_name":"o/r"}}}]
+JSON
+  cat > "$work/pc/open.json" <<'JSON'
+[{"number":23,"state":"open","merged_at":null,"head":{"ref":"merged-d","repo":{"full_name":"o/r"}},"base":{"repo":{"full_name":"o/r"}}},
+ {"number":24,"state":"open","merged_at":null,"head":{"ref":"merged-a","repo":{"full_name":"fork/r"}},"base":{"repo":{"full_name":"o/r"}}}]
+JSON
+  cat > "$work/pc/bin/gh" <<GH
+#!/bin/bash
+echo "\$*" >> "$work/pc/calls"
+case "\$*" in
+  "api repos/{owner}/{repo}/pulls?state=closed&per_page=100 --paginate --jq "*) case "\${PR_BRANCH:-}" in broken) echo "HTTP 401: Bad credentials" >&2; exit 1 ;; esac; jq -r "\${@: -1}" "$work/pc/closed.json" ;;
+  "api repos/{owner}/{repo}/pulls?state=open&per_page=100 --paginate --jq "*) case "\${PR_BRANCH:-}" in open-broken) echo "HTTP 502 Bad Gateway" >&2; exit 1 ;; esac; jq -r "\${@: -1}" "$work/pc/open.json" ;;
+  # Every merged PR of the fixture answers as merged with its head, so a refusal that did not exit would go on to delete
+  # (review 73, final round: the 404 for the others had been holding the "nothing removed" assertions up).
+  "api repos/{owner}/{repo}/pulls/"[0-9]*" --jq "*) n=\${2#repos/\{owner\}/\{repo\}/pulls/}; ref=\$(jq -r --argjson n "\$n" '.[] | select(.number == \$n and .merged_at != null) | .head.ref' "$work/pc/closed.json"); [ -n "\$ref" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; jq -n -r --arg ref "\$ref" '{"merged":true,"state":"closed","head":{"ref":\$ref},"body":"","merged_at":"2026-11-28T10:00:00Z"}' | jq -r "\${@: -1}" ;;
+  "pr "*|"issue "*|"repo "*) echo "stub gh: GraphQL" >&2; exit 1 ;;
+  *) exit 0 ;;
+esac
+GH
+  : > "$work/pc/calls"
+  out=$(cd "$work/pc/repo" && PATH="$work/pc/bin:$PATH" bash "$here/scripts/pr-cleanup.sh" merged-a 2>&1); rc=$?
+  [ $rc = 0 ] && printf '%s' "$out" | grep -q "pr-cleanup: branch merged-a is #16" && printf '%s' "$out" | grep -q "PR #16 is MERGED (branch merged-a)" && ! git -C "$work/pc/repo" show-ref --verify --quiet refs/heads/merged-a && ! git -C "$work/pc/repo" ls-remote --exit-code --heads origin merged-a >/dev/null 2>&1 && ok "cleanup: a head branch resolves to its merged PR, named, and the cleanup runs (0.4.50)" || bad "branch resolve: rc=$rc $out"
+  grep -q "pulls?state=closed&per_page=100 --paginate --jq" "$work/pc/calls" && grep -q "pulls?state=open&per_page=100 --paginate --jq" "$work/pc/calls" && ok "the branch is looked up among the closed PRs, then checked against the open ones (a fork's open PR with the name does not count), paginated" || bad "lookup calls: $(cat "$work/pc/calls")"
+  # A branch name reused for a later PR that is still open: deleting the branch would close that PR (review 73, round 1).
+  out=$(cd "$work/pc/repo" && PATH="$work/pc/bin:$PATH" bash "$here/scripts/pr-cleanup.sh" merged-d 2>&1); rc=$?
+  [ $rc = 1 ] && printf '%s' "$out" | grep -q "branch merged-d is merged PR #22, but open PR #23 has the same head branch; deleting it would close that PR. Nothing removed" && git -C "$work/pc/repo" show-ref --verify --quiet refs/heads/merged-d && git -C "$work/pc/repo" ls-remote --exit-code --heads origin merged-d >/dev/null 2>&1 && ok "cleanup: a head branch an open PR still carries is refused; nothing removed" || bad "reused branch: rc=$rc $out"
+  out=$(cd "$work/pc/repo" && PATH="$work/pc/bin:$PATH" bash "$here/scripts/pr-cleanup.sh" merged-b 2>&1); rc=$?
+  [ $rc = 1 ] && printf '%s' "$out" | grep -q "no merged PR has the head branch 'merged-b'; it expects a PR number or the head branch of a merged PR. Nothing removed" && git -C "$work/pc/repo" show-ref --verify --quiet refs/heads/merged-b && git -C "$work/pc/repo" ls-remote --exit-code --heads origin merged-b >/dev/null 2>&1 && ok "cleanup: a branch whose PRs are closed unmerged, a fork's, or a deleted fork's is refused with the usage hint; nothing removed" || bad "unmerged branch: rc=$rc $out"
+  out=$(cd "$work/pc/repo" && PATH="$work/pc/bin:$PATH" bash "$here/scripts/pr-cleanup.sh" merged-c 2>&1); rc=$?
+  [ $rc = 1 ] && printf '%s' "$out" | grep -q "more than one merged PR has the head branch 'merged-c' (20 21); give the number. Nothing removed" && git -C "$work/pc/repo" show-ref --verify --quiet refs/heads/merged-c && ok "cleanup: two merged PRs with the same head branch refuse and name both; nothing removed" || bad "ambiguous branch: rc=$rc $out"
+  # The open list fails after the merged PR was found (review 73, round 2: this path had no check).
+  ( cd "$work/pc/repo" && git checkout -q -b open-broken && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m ob && git push -q origin open-broken 2>/dev/null && git checkout -q main )
+  out=$(cd "$work/pc/repo" && PATH="$work/pc/bin:$PATH" bash "$here/scripts/pr-cleanup.sh" open-broken 2>&1); rc=$?
+  [ $rc = 1 ] && printf '%s' "$out" | grep -q "HTTP 502" && printf '%s' "$out" | grep -q "cannot list the open PRs for branch 'open-broken'; see gh's message above. Nothing removed" && git -C "$work/pc/repo" show-ref --verify --quiet refs/heads/open-broken && git -C "$work/pc/repo" ls-remote --exit-code --heads origin open-broken >/dev/null 2>&1 && ok "cleanup: a gh failure on the open-PR list refuses with gh's message; nothing removed" || bad "open-list failure: rc=$rc $out"
+  # A merged PR whose head name holds jq syntax: the open-list filter gets the name through the environment too (interpolated,
+  # the name would select open #23 and the resolve would be refused).
+  : > "$work/pc/calls"
+  out=$(cd "$work/pc/repo" && PATH="$work/pc/bin:$PATH" bash "$here/scripts/pr-cleanup.sh" 'merged-e" or .number == 23 or "' 2>&1); rc=$?
+  printf '%s' "$out" | grep -qF 'pr-cleanup: branch merged-e" or .number == 23 or " is #26' && ! grep -q 'number == 23' "$work/pc/calls" && ok "cleanup: the open-PR filter takes the name through the environment too (0.4.50, review round 2)" || bad "open-list injection: rc=$rc calls=$(cat "$work/pc/calls") $out"
+  out=$(cd "$work/pc/repo" && PR_BRANCH=ignored PATH="$work/pc/bin:$PATH" bash "$here/scripts/pr-cleanup.sh" broken 2>&1); rc=$?
+  [ $rc = 1 ] && printf '%s' "$out" | grep -q "HTTP 401" && printf '%s' "$out" | grep -q "cannot list the merged PRs for branch 'broken'; see gh's message above. Nothing removed" && ok "cleanup: a gh failure on the lookup is not 'no PR'; gh's message stays, nothing removed" || bad "lookup failure: rc=$rc $out"
+  : > "$work/pc/calls"
+  out=$(cd "$work/pc/repo" && PATH="$work/pc/bin:$PATH" bash "$here/scripts/pr-cleanup.sh" 'merged-a" or .number == 16 or "' 2>&1); rc=$?
+  [ $rc = 1 ] && printf '%s' "$out" | grep -q "no merged PR has the head branch" && ! grep -q 'number == 16' "$work/pc/calls" && ok "cleanup: a branch name holding jq syntax reaches jq through the environment, not the filter" || bad "jq injection: rc=$rc calls=$(cat "$work/pc/calls") $out"
+  out=$(cd "$work/pc/repo" && PATH="$work/pc/bin:$PATH" bash "$here/scripts/pr-cleanup.sh" 2>&1); rc=$?
+  [ $rc = 1 ] && printf '%s' "$out" | grep -q "usage: pr-cleanup.sh <pr-number | head-branch>" && ok "cleanup: the usage line names both forms" || bad "usage: rc=$rc $out"
+  head -5 "$here/scripts/pr-cleanup.sh" | grep -q "pr-cleanup.sh <pr-number | head-branch>" && ok "cleanup: the header names the branch form" || bad "header lacks the branch form"
   printf '#!/bin/bash\ncase "$*" in *"--jq if .merged"*) echo MERGED ;; *"--jq .head.ref") echo feature ;; "pr "*|"issue "*|"repo "*) echo "stub gh: GraphQL" >&2; exit 1 ;; *) exit 0 ;; esac\n' > "$work/pc/bin/gh"   # the simple MERGED stub again for the tests below
   # Depth refusals: nothing this close to the root or directly under HOME, even when it exists.
   mkdir -p "$work/fakehome/Library" "$work/fakehome/deeper/x"; touch "$work/fakehome/Library/keep" "$work/fakehome/deeper/x/go"
