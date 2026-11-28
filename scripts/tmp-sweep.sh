@@ -48,7 +48,7 @@ old_enough() { [ -n "$(find "$1" -maxdepth 0 -mmin +"$mins" 2>/dev/null)" ]; }
 # 1. SwiftPM's TemporaryDirectory.XXXXXX folders holding only an empty .keep-directory (swift-driver writes it empty),
 #    or nothing at all: the test runs of one project's builders left 8,717 empty ones that the marker rule skipped
 #    (plugin 0.4.49, 2026-11-28). A folder with anything else in it is not the shape.
-td_all=0; td_old=0; td_gone=0
+td_all=0; td_old=0; td_gone=0; td_young=0   # td_young: debris-shaped but younger than the age (recent builds)
 while IFS= read -r -d '' d; do
   td_all=$((td_all + 1))
   # A folder this user cannot list is not the shape (a failed listing is empty text too; the review caught the widened
@@ -61,7 +61,7 @@ while IFS= read -r -d '' d; do
     .keep-directory) [ -f "$d/.keep-directory" ] && [ ! -L "$d/.keep-directory" ] && [ ! -s "$d/.keep-directory" ] || continue ;;
     *) continue ;;
   esac
-  old_enough "$d" || continue
+  old_enough "$d" || { td_young=$((td_young + 1)); continue; }
   td_old=$((td_old + 1))
   if [ -n "$delete" ]; then rm -f "$d/.keep-directory" && rmdir "$d" && td_gone=$((td_gone + 1)); fi
 done < <(find "$dir" -mindepth 1 -maxdepth 1 -type d -name 'TemporaryDirectory.??????' -print0 2>/dev/null)
@@ -153,6 +153,9 @@ done < <(find "$dir" -mindepth 1 -maxdepth 1 -type d -name 'instruments*.ktrace'
 mode="would remove"; [ -n "$delete" ] && mode="removed"
 echo "$dir: $total entries"
 echo "TemporaryDirectory.* folders: $td_all; debris (empty, or a lone empty .keep-directory, older than ${age_hours} h): $td_old; $mode: $( [ -n "$delete" ] && echo $td_gone || echo $td_old )"
+# Three projects' shifts make thousands of these a day, so the entry warning trips on folders the next sweep takes once
+# they age (8,716 of 9,907 entries on one machine, 2026-11-28): say so, so the count is not read as buildup.
+[ "$td_young" -eq 0 ] || echo "  of them debris-shaped but younger than ${age_hours} h: $td_young (recent builds; a later sweep takes them, not buildup)"
 echo "ibtoold-* folders: $ib_all; debris (pid gone, only an IB/ of pipes and sockets, older than ${age_hours} h): $ib_old; $mode: $( [ -n "$delete" ] && echo $ib_gone || echo $ib_old )"
 echo "SwiftPM path-named .lock files: $lk_all; debris (older than ${age_hours} h, open by no process): $lk_old; $mode: $( [ -n "$delete" ] && echo $lk_gone || echo $lk_old )$lk_note"
 echo "Instruments .ktrace bundles: $kt_all; debris (older than ${age_hours} h): $kt_old; $mode: $( [ -n "$delete" ] && echo $kt_gone || echo $kt_old )$kt_note"
