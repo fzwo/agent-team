@@ -98,7 +98,9 @@ while IFS= read -r -d '' d; do
     { [ ! -d "$d/IB" ] || { find "$d/IB" -mindepth 1 -maxdepth 1 \( -type p -o -type s \) -exec rm -f {} + && rmdir "$d/IB"; }; } && rmdir "$d" && ib_gone=$((ib_gone + 1))
   fi
 done < <(find "$dir" -mindepth 1 -maxdepth 1 -type d -name 'ibtoold-[0-9]*' -print0 2>/dev/null)
-# 3. SwiftPM lock files named after a scratch path (`_private_var_folders_..._SourcePackages_....lock`). SwiftPM only
+# 3. SwiftPM lock files named after a scratch path (`_private_var_folders_..._SourcePackages_....lock`, and since 0.4.58
+#    the builds under /private/tmp and /tmp too, `_private_tmp_..._.build.lock`: the agents' scratch packages leave those,
+#    119 of them on one machine where the first three shapes had 102, and the class had never matched them). SwiftPM only
 #    opens and flocks them, so every one is zero-length and its age is its creation; what tells a stale one from a
 #    live one is that no process holds it open, and even that has a window between the check and the removal. So the
 #    class is skipped altogether while a Swift or Xcode build tool runs on the machine, lsof is asked once for all
@@ -116,7 +118,7 @@ while IFS= read -r -d '' f; do
   [ -f "$f" ] && [ ! -L "$f" ] && [ ! -s "$f" ] || continue
   old_enough "$f" || continue
   lk_cands+=("$f")
-done < <(find "$dir" -mindepth 1 -maxdepth 1 -type f \( -name '_private_var_folders_*.lock' -o -name '_var_folders_*.lock' -o -name '_Users_*.lock' \) -print0 2>/dev/null)
+done < <(find "$dir" -mindepth 1 -maxdepth 1 -type f \( -name '_private_var_folders_*.lock' -o -name '_var_folders_*.lock' -o -name '_Users_*.lock' -o -name '_private_tmp_*.lock' -o -name '_tmp_*.lock' \) -print0 2>/dev/null)
 if [ ${#lk_cands[@]} -gt 0 ]; then
   # lsof prints names with non-printable and, outside a UTF-8 locale, non-ASCII bytes escaped, so an open file whose
   # name it escaped would not match its candidate and would be removed. Every name lsof reports must be exactly one
