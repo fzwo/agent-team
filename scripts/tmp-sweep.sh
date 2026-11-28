@@ -10,7 +10,7 @@
 # an `IB/` folder of named pipes and nothing else. They weigh little, but `ls` and globs
 # fail past a few tens of thousands of entries and every listing is slow. The process rule is "delete by exact
 # name, never by pattern"; this script is the one exception, with the matching kept tight: each class is
-# matched by name shape and by content (a lone marker file; an `IB/` of pipes and sockets under a pid that is
+# matched by name shape and by content (a lone empty marker file or nothing at all; an `IB/` of pipes and sockets under a pid that is
 # gone; a zero-length lock file no process holds open; an `instruments*.ktrace` trace bundle, which Instruments
 # and `xctrace` write to $TMPDIR and never remove, 30-40 MB for a Time Profiler run and gigabytes for Animation
 # Hitches, skipped while Instruments or xctrace runs) and by age, and anything else in the directory is left
@@ -45,12 +45,22 @@ total=$(find "$dir" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | tr -dc '\0' | 
 old_enough() { [ -n "$(find "$1" -maxdepth 0 -mmin +"$mins" 2>/dev/null)" ]; }
 # Paths are read NUL-separated throughout: a name holding a newline would otherwise split into two, the second
 # relative to the caller's directory, and this script deletes.
-# 1. SwiftPM's TemporaryDirectory.XXXXXX folders holding only an empty .keep-directory (swift-driver writes it empty).
+# 1. SwiftPM's TemporaryDirectory.XXXXXX folders holding only an empty .keep-directory (swift-driver writes it empty),
+#    or nothing at all: the test runs of one project's builders left 8,717 empty ones that the marker rule skipped
+#    (plugin 0.4.49, 2026-11-28). A folder with anything else in it is not the shape.
 td_all=0; td_old=0; td_gone=0
 while IFS= read -r -d '' d; do
   td_all=$((td_all + 1))
-  [ "$(ls -A "$d" 2>/dev/null)" = ".keep-directory" ] || continue
-  [ -f "$d/.keep-directory" ] && [ ! -L "$d/.keep-directory" ] && [ ! -s "$d/.keep-directory" ] || continue
+  # A folder this user cannot list is not the shape (a failed listing is empty text too; the review caught the widened
+  # shape failing open on it); emptiness is counted with find, since a lone entry named by a newline lists as nothing.
+  # The count alone reads 0 when find fails, so the readability check in front of it is what keeps the arm closed.
+  [ -r "$d" ] && [ -x "$d" ] || continue
+  listing=$(ls -A "$d" 2>/dev/null) || continue   # a listing that fails for any other reason (an I/O error) is not emptiness either
+  case "$listing" in
+    "") [ "$(find "$d" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | tr -dc '\0' | wc -c | tr -d ' ')" = 0 ] || continue ;;
+    .keep-directory) [ -f "$d/.keep-directory" ] && [ ! -L "$d/.keep-directory" ] && [ ! -s "$d/.keep-directory" ] || continue ;;
+    *) continue ;;
+  esac
   old_enough "$d" || continue
   td_old=$((td_old + 1))
   if [ -n "$delete" ]; then rm -f "$d/.keep-directory" && rmdir "$d" && td_gone=$((td_gone + 1)); fi
@@ -142,7 +152,7 @@ while IFS= read -r -d '' d; do
 done < <(find "$dir" -mindepth 1 -maxdepth 1 -type d -name 'instruments*.ktrace' -print0 2>/dev/null)
 mode="would remove"; [ -n "$delete" ] && mode="removed"
 echo "$dir: $total entries"
-echo "TemporaryDirectory.* folders: $td_all; debris (a lone empty .keep-directory, older than ${age_hours} h): $td_old; $mode: $( [ -n "$delete" ] && echo $td_gone || echo $td_old )"
+echo "TemporaryDirectory.* folders: $td_all; debris (empty, or a lone empty .keep-directory, older than ${age_hours} h): $td_old; $mode: $( [ -n "$delete" ] && echo $td_gone || echo $td_old )"
 echo "ibtoold-* folders: $ib_all; debris (pid gone, only an IB/ of pipes and sockets, older than ${age_hours} h): $ib_old; $mode: $( [ -n "$delete" ] && echo $ib_gone || echo $ib_old )"
 echo "SwiftPM path-named .lock files: $lk_all; debris (older than ${age_hours} h, open by no process): $lk_old; $mode: $( [ -n "$delete" ] && echo $lk_gone || echo $lk_old )$lk_note"
 echo "Instruments .ktrace bundles: $kt_all; debris (older than ${age_hours} h): $kt_old; $mode: $( [ -n "$delete" ] && echo $kt_gone || echo $kt_old )$kt_note"

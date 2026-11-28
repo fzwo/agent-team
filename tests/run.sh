@@ -13,7 +13,11 @@ unset AGENTLOCK_AS AGENTLOCK_OWNER AGENTLOCK_POLL AGENTLOCK_DEFAULT_TTL SS_ARGS
 # An absolute, existing scratch directory, or nothing runs: a failed mktemp must not send
 # the stub gh to /bin or the trap's rm anywhere else.
 work=$(mktemp -d "${TMPDIR:-/tmp}/agent-team-tests.XXXXXX") || { echo "mktemp failed" >&2; exit 1; }
-trap 'rm -rf "$work"' EXIT   # set first, so the refusal below still removes what mktemp made
+# The one cleanup, for every trap below (the shift group sets its own, which once dropped this chmod and leaked the sweep
+# fixture's unlistable folder from a full run as a user; review 77, final round): the folder gets its mode back, or a
+# user's rm -rf cannot list it and leaves it.
+cleanup() { chmod 0700 "$work/sweep/T/TemporaryDirectory.iiiiii" 2>/dev/null; rm -rf "$work"; }
+trap cleanup EXIT   # set first, so the refusal below still removes what mktemp made
 work=$(cd "$work" && pwd -P) || exit 1
 case "$work" in /*/*) ;; *) echo "refusing scratch dir $work" >&2; exit 1 ;; esac
 export AGENTLOCK_DIR="$work/locks"; mkdir -p "$AGENTLOCK_DIR"
@@ -1070,7 +1074,7 @@ if run shift; then echo "shift"
   # process this listing is about. Freeze the loops before reaping their sleeps, or a loop starts its next sleep in between.
   lp=""; wp=""; op=""; sp=""; cp_=""; dp=""; qp=""
   stop_standins() { kill -STOP $lp $sp $cp_ $dp $qp 2>/dev/null; pkill -P "$lp,$sp,$cp_,$dp,$qp" 2>/dev/null; kill -KILL $lp $sp $cp_ $dp $qp 2>/dev/null; kill $wp $op 2>/dev/null; }
-  trap 'stop_standins; rm -rf "$work"' EXIT
+  trap 'stop_standins; cleanup' EXIT
   bash -c "cd '$sd' && for i in 1 2 3 4 5; do sleep 60; done" >/dev/null 2>&1 & lp=$!
   ( cd "$sd" && PATH="$work/shift/bin:$PATH" exec python3 "$here/scripts/watch-github.py" --role engineering --repo x/y --interval 60 --exit-on-input --max-minutes 5 >/dev/null 2>&1 ) & wp=$!
   ( cd "$so" && PATH="$work/shift/bin:$PATH" exec python3 "$here/scripts/watch-github.py" --role design --repo x/y --interval 60 --exit-on-input --max-minutes 5 >/dev/null 2>&1 ) & op=$!
@@ -1266,7 +1270,7 @@ STUB
   grep -q '^new-session' "$tl" && ok "the new shift is started after a dead predecessor" || bad "nothing started: $out"
   ( cd "$work/shift/sr" && printf 'Shift: 7 ended 2026-11-06\n' > .agent-team/state.md && git add -A && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m e7b && git push -q origin main 2>/dev/null )
   stop_standins; wait $lp $wp $op $sp $cp_ $dp $qp 2>/dev/null
-  trap 'rm -rf "$work"' EXIT
+  trap cleanup EXIT
 fi
 
 if run sweep; then echo "sweep"
@@ -1287,24 +1291,30 @@ if run sweep; then echo "sweep"
     : > _Users_new_x.lock   # the shape, but new: stays
     : > _Users_held_x.lock   # old, held open by a process during the run: stays
     mkdir -p TemporaryDirectory.eeeeee; echo content > TemporaryDirectory.eeeeee/.keep-directory   # old, marker with content: stays
+    mkdir -p TemporaryDirectory.ffffff TemporaryDirectory.gggggg   # empty, as the builders' test runs leave them (0.4.54): the old one goes, the new one stays
+    mkdir -p TemporaryDirectory.hhhhhh; : > "TemporaryDirectory.hhhhhh/"$'\n'   # old, one entry named by a newline: lists as nothing, is not empty, stays (review 77)
+    mkdir -p TemporaryDirectory.iiiiii; echo secret > TemporaryDirectory.iiiiii/secret; echo content > TemporaryDirectory.iiiiii/.keep-directory   # old, made unlistable below: a failed listing is not emptiness (review 77; as root the folder lists and stays by content)
+    mkdir -p TemporaryDirectory.jjjjjj; : > targets/emptyfile; ln -s ../targets/emptyfile TemporaryDirectory.jjjjjj/.keep-directory   # old, the marker a symlink to an empty file: stays
     : > _private_var_folders_zz_T_proj-ios-build-abc_dd_SourcePackages_x.lock; : > _Users_me_x.lock; echo z > _private_var_folders_full.lock; : > other.lock; echo k > keepme/file
     mkdir -p instruments_old.ktrace/corespace instruments_new.ktrace other.ktrace keepme/instruments_nested.ktrace; echo t > instruments_old.ktrace/corespace/data; ln -s targets/pipes instruments_link.ktrace   # an old bundle (goes), a new one, another tool's, a symlink (stay)
     touch -h -t 202001010000 instruments_link.ktrace 2>/dev/null || true; touch -t 202001010000 instruments_old.ktrace other.ktrace keepme/instruments_nested.ktrace   # the nested one is old but below depth 1: stays
     touch -h -t 202001010000 TemporaryDirectory.linkdr ibtoold-4194307 _Users_link_x.lock 2>/dev/null || true
     touch -t 202001010000 targets/lonely targets/pipes targets/zero.lock ibtoold-4194308 ibtoold-4194309 "$(printf '_Users_tab\tx.lock')"
-    touch -t 202001010000 TemporaryDirectory.aaaaaa TemporaryDirectory.bbbbbb TemporaryDirectory.cccccc TemporaryDirectory.eeeeee ibtoold-4194301 ibtoold-4194302 ibtoold-4194303 ibtoold-4194305 ibtoold-4194306 "ibtoold-$$" _private_var_folders_zz_T_proj-ios-build-abc_dd_SourcePackages_x.lock _Users_me_x.lock _Users_held_x.lock _private_var_folders_full.lock other.lock keepme ); }
+    touch -t 202001010000 TemporaryDirectory.aaaaaa TemporaryDirectory.bbbbbb TemporaryDirectory.cccccc TemporaryDirectory.eeeeee TemporaryDirectory.ffffff TemporaryDirectory.hhhhhh TemporaryDirectory.iiiiii TemporaryDirectory.jjjjjj ibtoold-4194301 ibtoold-4194302 ibtoold-4194303 ibtoold-4194305 ibtoold-4194306 "ibtoold-$$" _private_var_folders_zz_T_proj-ios-build-abc_dd_SourcePackages_x.lock _Users_me_x.lock _Users_held_x.lock _private_var_folders_full.lock other.lock keepme 
+    chmod 0300 TemporaryDirectory.iiiiii ); }   # unlistable for a user (root lists anything); unplant restores the mode, since rm -rf cannot list it either
   plant
   # The lock class is gated on build tools running on the machine; the Mac that runs this suite usually has one, so the
   # counting runs see a pgrep that finds nothing. One run under the real PATH checks the exit status only.
   mkdir -p "$work/sweep/nobuild"; printf '#!/bin/bash\nexit 1\n' > "$work/sweep/nobuild/pgrep"; chmod +x "$work/sweep/nobuild/pgrep"
   sweep() { PATH="$work/sweep/nobuild:$PATH" bash "$here/scripts/tmp-sweep.sh" "$@"; }
+  unplant() { chmod 0700 "$sw/TemporaryDirectory.iiiiii" 2>/dev/null; rm -rf "$sw"; }   # the mode first: a non-root rm -rf cannot list a 0300 folder (review 77, round 2)
   bash "$here/scripts/tmp-sweep.sh" "$sw" >/dev/null 2>&1; check "sweep: a report run under the real PATH exits 0" $? 0
   out=$(sweep --warn-entries 5 "$sw" 2>&1); rc=$?
   check "sweep: a report run exits 0" $rc 0
-  [ "$(ls -A "$sw" | wc -l | tr -d ' ')" = 30 ] && ok "sweep: a report run removes nothing" || bad "a report run removed something: $(ls -A "$sw")"
-  printf '%s' "$out" | grep -q "^warning: 30 entries" && ok "sweep: warns above the entry threshold" || bad "no entry warning: $out"
+  [ "$(ls -A "$sw" | wc -l | tr -d ' ')" = 35 ] && ok "sweep: a report run removes nothing" || bad "a report run removed something: $(ls -A "$sw")"
+  printf '%s' "$out" | grep -q "^warning: 35 entries" && ok "sweep: warns above the entry threshold" || bad "no entry warning: $out"
   printf '%s' "$out" | grep -q "Instruments .ktrace bundles: 2; debris .*: 1; would remove: 1" && ok "sweep: counts the old trace bundle, not the new one, the symlink or another tool's .ktrace" || bad "ktrace count: $out"
-  printf '%s' "$out" | grep -q "TemporaryDirectory.\* folders: 5; debris .*: 2; would remove: 2" && ok "sweep: counts the lone-marker folders older than a day, not the new one, the one with extra content or the one whose marker has content" || bad "TemporaryDirectory count: $out"
+  printf '%s' "$out" | grep -q "TemporaryDirectory.\* folders: 10; debris .*: 3; would remove: 3" && ok "sweep: counts the lone-marker and the empty folders older than a day, not the new ones, the one with extra content, the one whose marker has content, the one with a newline-named entry, the unlistable one or the one whose marker is a symlink (0.4.54)" || bad "TemporaryDirectory count: $out"
   printf '%s' "$out" | grep -q "ibtoold-\* folders: 9; debris .*: 2; would remove: 2" && ok "sweep: counts the dead tools' old pipe folders and the empty one, not the live pid's, the new one, the ones with a file, a dotfile or a symlink" || bad "ibtoold count: $out"
   if command -v lsof >/dev/null 2>&1; then
     printf '%s' "$out" | grep -q "lock files: 6; debris .*: 4; would remove: 4" && ok "sweep: counts the old zero-length path-named lock files, not the full one, the new one, the symlink or other names" || bad "lock count: $out"
@@ -1313,7 +1323,7 @@ if run sweep; then echo "sweep"
     out=$(sweep --delete "$sw" 2>&1); trc=$?
     kill $tholder 2>/dev/null; wait $tholder 2>/dev/null
     [ $trc = 0 ] && [ -f "$sw/_Users_me_x.lock" ] && printf '%s' "$out" | grep -q "a name this script cannot match, so lock files are left alone" && ok "sweep: an open lock lsof names in escaped form keeps the whole class" || bad "escaped-name hold: rc=$trc $out / $(ls -A "$sw" | tr '\n' ' ')"
-    rm -rf "$sw"; mkdir -p "$sw"; plant; rm -f "$sw/$(printf '_Users_tab\tx.lock')"
+    unplant; mkdir -p "$sw"; plant; rm -f "$sw/$(printf '_Users_tab\tx.lock')"
   else
     rm -f "$sw/$(printf '_Users_tab\tx.lock')"
   fi
@@ -1324,9 +1334,13 @@ if run sweep; then echo "sweep"
   [ $rc = 0 ] && ok "sweep: --delete exits 0" || bad "sweep: --delete exited $rc: $out"
   left=$(ls -A "$sw" | sort | tr '\n' ' ')
   sorted_words() { printf '%s\n' $1 | sort | tr '\n' ' '; }   # the expected list is compared as a set: the suite's pid sorts anywhere
-  if command -v lsof >/dev/null 2>&1; then left_want="TemporaryDirectory.cccccc TemporaryDirectory.dddddd TemporaryDirectory.eeeeee _Users_held_x.lock _Users_new_x.lock _private_var_folders_full.lock ibtoold-$$ ibtoold-4194302 ibtoold-4194304 ibtoold-4194305 ibtoold-4194306 ibtoold-4194307 ibtoold-4194308 ibtoold-4194309 TemporaryDirectory.linkdr _Users_link_x.lock targets keepme other.lock instruments_new.ktrace instruments_link.ktrace other.ktrace "; else left_want="TemporaryDirectory.cccccc TemporaryDirectory.dddddd TemporaryDirectory.eeeeee _Users_held_x.lock _Users_me_x.lock _Users_new_x.lock _private_var_folders_full.lock _private_var_folders_zz_T_proj-ios-build-abc_dd_SourcePackages_x.lock ibtoold-$$ ibtoold-4194302 ibtoold-4194304 ibtoold-4194305 ibtoold-4194306 ibtoold-4194307 ibtoold-4194308 ibtoold-4194309 TemporaryDirectory.linkdr _Users_link_x.lock targets keepme other.lock instruments_new.ktrace instruments_link.ktrace other.ktrace "; fi
+  if command -v lsof >/dev/null 2>&1; then left_want="TemporaryDirectory.cccccc TemporaryDirectory.dddddd TemporaryDirectory.eeeeee TemporaryDirectory.gggggg TemporaryDirectory.hhhhhh TemporaryDirectory.iiiiii TemporaryDirectory.jjjjjj _Users_held_x.lock _Users_new_x.lock _private_var_folders_full.lock ibtoold-$$ ibtoold-4194302 ibtoold-4194304 ibtoold-4194305 ibtoold-4194306 ibtoold-4194307 ibtoold-4194308 ibtoold-4194309 TemporaryDirectory.linkdr _Users_link_x.lock targets keepme other.lock instruments_new.ktrace instruments_link.ktrace other.ktrace "; else left_want="TemporaryDirectory.cccccc TemporaryDirectory.dddddd TemporaryDirectory.eeeeee TemporaryDirectory.gggggg TemporaryDirectory.hhhhhh TemporaryDirectory.iiiiii TemporaryDirectory.jjjjjj _Users_held_x.lock _Users_me_x.lock _Users_new_x.lock _private_var_folders_full.lock _private_var_folders_zz_T_proj-ios-build-abc_dd_SourcePackages_x.lock ibtoold-$$ ibtoold-4194302 ibtoold-4194304 ibtoold-4194305 ibtoold-4194306 ibtoold-4194307 ibtoold-4194308 ibtoold-4194309 TemporaryDirectory.linkdr _Users_link_x.lock targets keepme other.lock instruments_new.ktrace instruments_link.ktrace other.ktrace "; fi
   left_want=$(sorted_words "$left_want")
   [ "$left" = "$left_want" ] && ok "sweep: --delete removes exactly the debris and leaves the rest (the held lock, the new items and the marker with content stay)" || bad "sweep left '$left', wanted '$left_want'"
+  [ ! -d "$sw/TemporaryDirectory.ffffff" ] && [ -d "$sw/TemporaryDirectory.gggggg" ] && ok "sweep: an empty SwiftPM folder older than a day goes, a new empty one stays (0.4.54)" || bad "empty folders: $(ls -Ad "$sw"/TemporaryDirectory.* 2>/dev/null | tr '\n' ' ')"
+  chmod 0700 "$sw/TemporaryDirectory.iiiiii"; [ -s "$sw/TemporaryDirectory.iiiiii/.keep-directory" ] && [ -f "$sw/TemporaryDirectory.iiiiii/secret" ] && ok "sweep: a folder this user cannot list keeps its marker and content (review 77: a failed listing is not emptiness)" || bad "unlistable folder touched: $(ls -A "$sw/TemporaryDirectory.iiiiii")"
+  [ -L "$sw/TemporaryDirectory.jjjjjj/.keep-directory" ] && [ -f "$sw/targets/emptyfile" ] && ok "sweep: a marker that is a symlink is not the shape; it and its target stay" || bad "symlink marker touched"
+  [ -e "$sw/TemporaryDirectory.hhhhhh/"$'\n' ] && ok "sweep: a lone entry named by a newline is not emptiness" || bad "newline-named entry removed"
   [ -f "$sw/keepme/file" ] && [ -d "$sw/keepme/instruments_nested.ktrace" ] && ok "sweep: an unrelated folder keeps its content, an old bundle below depth 1 included" || bad "keepme touched: $(ls -A "$sw/keepme")"
   [ -p "$sw/ibtoold-$$/IB/b.HostToRemote" ] && ok "sweep: a live tool's pipes stay" || bad "a live pid's ibtoold folder was touched"
   [ -L "$sw/ibtoold-4194305/IB/link" ] && ok "sweep: a symlink to a pipe inside IB/ is not a pipe, the folder stays" || bad "the folder with a symlink was swept"
@@ -1334,24 +1348,24 @@ if run sweep; then echo "sweep"
   [ -d "$sw/targets/pipes" ] && [ ! -e "$sw/instruments_old.ktrace" ] && ok "sweep: the old trace bundle is gone, the symlink's target bundle is untouched" || bad "ktrace: $(ls -A "$sw" | grep ktrace)"
   [ -f "$sw/targets/lonely/.keep-directory" ] && [ -p "$sw/targets/pipes/p.HostToRemote" ] && [ -f "$sw/targets/zero.lock" ] && ok "sweep: the targets of depth-1 symlinks are untouched" || bad "a symlink's target was touched: $(ls -AR "$sw/targets")"
   # A build tool running on the machine: the lock class is left alone this time, and the report says so.
-  rm -rf "$sw"; mkdir -p "$sw" "$work/sweep/build"; plant
+  unplant; mkdir -p "$sw" "$work/sweep/build"; plant
   printf '#!/bin/bash\ncase "$*" in *swift-build*) exit 0 ;; *) exit 1 ;; esac\n' > "$work/sweep/build/pgrep"; chmod +x "$work/sweep/build/pgrep"   # a build tool runs, Instruments does not
   out=$(PATH="$work/sweep/build:$PATH" bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?
   [ $rc = 0 ] && [ -f "$sw/_Users_me_x.lock" ] && printf '%s' "$out" | grep -q "a Swift or Xcode build tool is running: lock files are left alone" && ok "sweep: with a build tool running the lock files stay and the report says why" || bad "gate: rc=$rc $out / $(ls -A "$sw")"
   [ ! -d "$sw/TemporaryDirectory.aaaaaa" ] && ok "sweep: with a build tool running the folders are still swept" || bad "folders not swept under the gate"
   [ ! -e "$sw/instruments_old.ktrace" ] && ok "sweep: a build tool does not gate the trace bundles" || bad "ktrace gated by a build tool: $out"
   # Xcode open but idle (Xcode and sourcekit-lsp running, no build tool): the lock class runs, since those two run whenever Xcode is open.
-  rm -rf "$sw"; mkdir -p "$sw" "$work/sweep/xcode"; plant
+  unplant; mkdir -p "$sw" "$work/sweep/xcode"; plant
   printf '#!/bin/bash\ncase "$*" in *Xcode*|*sourcekit*) exit 0 ;; *) exit 1 ;; esac\n' > "$work/sweep/xcode/pgrep"; chmod +x "$work/sweep/xcode/pgrep"
   out=$(PATH="$work/sweep/xcode:$PATH" bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?
   if command -v lsof >/dev/null 2>&1; then [ $rc = 0 ] && [ ! -f "$sw/_Users_me_x.lock" ] && ! printf '%s' "$out" | grep -q "left alone this time" && ok "sweep: Xcode and sourcekit-lsp alone do not gate the lock files" || bad "Xcode gated the locks: rc=$rc $out"; fi
-  rm -rf "$sw"; mkdir -p "$sw" "$work/sweep/trace"; plant
+  unplant; mkdir -p "$sw" "$work/sweep/trace"; plant
   printf '#!/bin/bash\ncase "$*" in *xctrace*) exit 0 ;; *) exit 1 ;; esac\n' > "$work/sweep/trace/pgrep"; chmod +x "$work/sweep/trace/pgrep"   # Instruments runs, no build tool
   out=$(PATH="$work/sweep/trace:$PATH" bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?
   [ $rc = 0 ] && [ -d "$sw/instruments_old.ktrace" ] && printf '%s' "$out" | grep -q "Instruments .ktrace bundles: 2; debris .*: 0; removed: 0 (Instruments or xctrace is running: trace bundles are left alone" && ok "sweep: with Instruments running the trace bundles stay, counted, and the report says why" || bad "ktrace gate: rc=$rc $out"
   [ ! -f "$sw/_Users_me_x.lock" ] && [ ! -d "$sw/TemporaryDirectory.aaaaaa" ] && ok "sweep: Instruments does not gate the other classes" || bad "other classes gated by Instruments"
   # Without lsof the lock files cannot be told from open ones: they stay, and the report says why.
-  rm -rf "$sw"; mkdir -p "$sw" "$work/sweep/nolsof"; plant
+  unplant; mkdir -p "$sw" "$work/sweep/nolsof"; plant
   # The system's own binaries, not whatever sits first on PATH: a harness once put an rm wrapper there that could not find
   # the real rm inside this minimal PATH, and the folders stayed (a cloud container, 2026-11-21).
   for t in bash ls find rm rmdir wc tr cat sed sort head mkdir pwd dirname basename touch kill mkfifo sleep; do p=""; for d in /bin /usr/bin /usr/local/bin; do [ -x "$d/$t" ] && { p="$d/$t"; break; }; done; [ -n "$p" ] || p=$(command -v $t); [ -n "$p" ] && ln -sf "$p" "$work/sweep/nolsof/$t"; done
@@ -1367,6 +1381,7 @@ if run sweep; then echo "sweep"
   bash "$here/scripts/tmp-sweep.sh" --delete "$work/sweep/nowhere" >/dev/null 2>&1; check "sweep: a missing directory is a bad call, exit 2" $? 2
   TMPDIR= bash "$here/scripts/tmp-sweep.sh" >/dev/null 2>&1; check "sweep: no TMPDIR and no argument is a bad call, exit 2" $? 2
   h=$(bash "$here/scripts/tmp-sweep.sh" --help); printf '%s' "$h" | grep -q -- '--age-hours' && [ "$(printf '%s' "$h" | tail -1)" = "are not debris; the project's worktree hook removes those." ] && ok "sweep: --help prints the whole header" || bad "sweep --help: $(printf '%s' "$h" | tail -1)"
+  unplant   # the last fixture holds the unlistable folder; a user's exit trap could not list it without this
 fi
 
 if run merge; then echo "merge"
