@@ -35,7 +35,7 @@ gh api "repos/{owner}/{repo}/pulls?state=closed&per_page=100" --paginate --jq "[
 
 (`--limit 500` because the default returns 30; `$LAST` is the last audited PR number from the state file, `0` before the first audit; an empty value counts as 0.) The query reads PR bodies, so the body's `Tier:` line is the source of truth: whoever applies an owner's tier change from a comment also edits that line in the body. Two blocking audit findings among the last ten audits switch standard tier back to fresh reviewers for every round; the switch is written in the same section with the date, and the owner lifts it.
 
-A round is clean when it reports no finding that needs a code change. Notes (comments, naming, style) do not block a merge and are never fixed in the same PR, because every fix costs another round: record them in the PR, merge, and collect the shift's notes into one PR at the end of the shift, reviewed as low tier. A note that hides a bug is a finding, not a note.
+A round is clean when it reports no finding that needs a code change. Notes (comments, naming, style) do not block a merge and are never fixed in the same PR, because every fix costs another round: record them in the PR, merge, and collect the shift's notes into one PR at the end of the shift, reviewed as low tier. A note that hides a bug is a finding, not a note; but a note becomes a fix only when someone can say which observable behaviour is wrong (a shift had a builder fix a reviewer's note on drawing order, the fix made stored data differ from what the user had seen, and the shift reverted it: a round spent on a note nobody had shown to be a bug).
 
 ## What a fix round may change
 
@@ -43,7 +43,7 @@ A review round's fixes address the findings, and nothing else. New behaviour tha
 
 ## The tripwire
 
-There is no cap on rounds. Technical findings, fixed and re-reviewed, are the system working. Escalate to a `decision` issue, with the history of rounds, when:
+There is no cap on rounds. Technical findings, fixed and re-reviewed, are the system working. The cases below count rounds within one PR. The same area drawing findings in successive PRs is a different signal, the structure's: it goes to `ARCHITECTURE.md`'s invariants and the structure review (`reference/architecture.md`), as a `decision` when the fix is a restructure, and a reviewer can be asked for a verdict on the recurrence in its brief (a shift judged such a case itself and asked its reviewer for the verdict, 2026-11-28). Escalate to a `decision` issue, with the history of rounds, when:
 
 1. The same finding comes back after the author disputed it, or
 2. Two rounds in a row do not shrink the list of findings (by count or by severity), or

@@ -1105,9 +1105,10 @@ STMTS
     {
       echo "Blocked: this command needs a lock on:$missing"
       echo "Take it first, e.g.: agentlock acquire ${missing## } --ttl 30m --reason \"<what you are doing>\""
-      echo "If it is busy, wait with --wait 9m (repeat as needed) or do something else. Release it when done."
+      echo "If it is busy, wait with --wait 9m (repeat as needed), or with the wait your builder brief names, or do something else. Release it when done."
       case "$cmd" in *\|*) echo "(If this line used 'agentlock with ... -- <command> | ...', the pipe is what tripped the guard: run the command without the pipe, or take the lock first.)" ;; esac
       echo "(agentlock acquire <resource> ... && <command> on one line also works: the && means the command runs only once the lock is held.)"
+      nl=$(printf '\nx'); nl=${nl%x}; case "$cmd" in *agentlock\ acquire*\;*|*agentlock\ acquire*\|\|*|*agentlock\ acquire*"$nl"*) echo "(A lock taken earlier in this call covers only the && chain it starts: the hook checks the call before any of it runs, so a command after ';', '||' or a line break is checked on its own and the acquire has not happened yet. Chain it with &&, or take the lock in a call of its own first.)" ;; esac
       case "$cmd" in *\(*|*\{*)
         if command -v python3 >/dev/null 2>&1; then echo "(A group chained to the acquire with && is covered: 'acquire X && { a; b; }' grants X to a and b. A group after ';' or '||', or a lock taken inside the group and followed by ';', is not: take the lock in its own call before such a group.)"
         else echo "(Without python3 the guard does not follow a lock into a group: 'acquire X && (a; b)' grants X to a only; take the lock in its own call before such a group.)"; fi ;;

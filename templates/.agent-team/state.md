@@ -21,5 +21,11 @@ Last structure review (architecture.md): none  <!-- PR number and date -->
 ## Promised
 <!-- one line per promise made in an issue: "#123: check after the next night (engineering)"; the next shift's sweep answers or flags each -->
 
+## Before each builder
+<!-- the project's short checklist, run before every builder is launched; the three items below are the generic ones, the project adds its own -->
+- free disk against the profile's floor
+- the test simulators' caches, each simulator shut down first (under its `sim:<name>` lock)
+- no lock of a previous shift's builder on the resource the builder needs (`agentlock status`)
+
 ## Things a fresh session would not know
 <!-- a build that needs a workaround, a lock someone holds, a device that is away -->
