@@ -64,7 +64,7 @@ esac
 poll="${PR_MERGE_POLL:-5}"
 # Every refusal prints its reason, then a last line that says REFUSED, and exits 1: a shift once read only the last line
 # of the output, took the refusal for a merge, and closed the issue.
-refuse() { echo "pr-merge.sh: refusing: $1" >&2; echo "pr-merge.sh: REFUSED #$pr; nothing merged." >&2; exit 1; }
+refuse() { echo "pr-merge.sh: refusing: $1" >&2; echo "pr-merge.sh: REFUSED #$pr; nothing merged, nothing to say on the issue yet." >&2; exit 1; }
 # The PR's state as `gh pr view` named it: MERGED, OPEN or CLOSED.
 pr_state() { gh api "repos/{owner}/{repo}/pulls/$1" --jq 'if .merged then "MERGED" else (.state | ascii_upcase) end'; }
 state=$(pr_state "$pr") || { echo "pr-merge.sh: cannot read #$pr" >&2; exit 1; }
@@ -137,4 +137,4 @@ while :; do
   sleep "$poll"
 done
 echo "merged #$pr ($head into $base, $method), shown MERGED."
-echo "Next: pr-cleanup.sh $pr --worktree <path> when the worktree is no longer needed (it reopens a decision issue a 'Closes' line closed); then the issue; then the report."
+echo "Next: pr-cleanup.sh $pr --worktree <path> when the worktree is no longer needed (it reopens a decision issue a 'Closes' line closed); then the issue's merged comment, which is written only now that MERGED is shown; then the report."
