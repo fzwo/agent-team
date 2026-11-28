@@ -18,7 +18,8 @@
 # computes it lazily after a push; never merge on UNKNOWN; an error from gh counts as unknown until then). The base
 # check runs again after the wait, since the base can move during it, and the merge names the head commit it
 # checked, so a head pushed meanwhile is refused by GitHub. Then merges through the REST merge endpoint (--method,
-# default merge; a repository that allows only squash says so in its convention), waits until GitHub shows MERGED (exit 1
+# default merge; a repository that allows only squash says so in its convention, and a branch whose fix round removed
+# private data or a secret is squashed, so the earlier commits do not reach main), waits until GitHub shows MERGED (exit 1
 # if it does not within a minute: check before any cleanup), and prints the next steps. Nothing else is touched:
 # closing the issue comes after MERGED, by hand or by the cleanup. Run it from the project checkout; it fetches
 # the base and the head from origin into refs of its own (refs/pr-merge/<pr>/, removed when it exits), so the
@@ -28,7 +29,7 @@
 # removed on exit): run it from your shift's checkout, not a shared one. PR_MERGE_POLL (seconds between checks,
 # default 5) is for the tests.
 set -eu
-usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; }
 # The PR number and the options in any order (`--dry-run 1141` and `1141 --dry-run` both work; the first form was a usage error once).
 pr=""; wait_m=90; method=merge; dry=""; strict=""; noted=""; unaff=""
 while [ $# -gt 0 ]; do

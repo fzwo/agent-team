@@ -15,7 +15,7 @@ Owned by the owner: the order and the content are theirs. Both agents read it an
 -
 
 ## Waiting on the owner
-<!-- roadmap items that cannot move until the owner acts (a phone check, a purchase, an account), each with its `owner` issue number: the report footer's "Waiting on you" is the complete list and the source, this is the subset that is direction; back into Now when the owner has acted -->
+<!-- roadmap items that cannot move until the owner acts (a phone check, a purchase, an account), each with its `owner` issue number (team-init files them for the lines it writes, or marks a line "no issue yet: the first shift files it"): the report footer's "Waiting on you" is the complete list and the source, this is the subset that is direction; back into Now when the owner has acted -->
 -
 
 ## Not now

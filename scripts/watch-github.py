@@ -28,7 +28,8 @@ is behind the cursor by then), nor an echo of R's own actions: an issue closed w
 three minutes of R's merged PR that named it or of R's own newest comment, or an issue
 seen before whose state, title and body are as last seen and that gained no for-R label
 (a label, assignee or milestone edit without a comment); the state file watch-R.last
-holds each issue's state, a hash of its text and its labels as last seen. Agent comments on
+holds each issue's state, a hash of its text and its labels as last seen. A run without
+a cursor (the catch-up) lists nothing that is already closed. Agent comments on
 issues labelled `idea` are skipped; the owner's are not. An owner's `decision`
 issue addressed to no role wakes on its opening and its comments, not its edits. Inline review comments
 on PR diffs are included. The cursor and the seen ids live in the state
@@ -171,12 +172,14 @@ def main():
     last_file = os.path.join(a.state_dir, f"watch-{a.role}.last")     # per known issue: its state and labels last seen
     my_tag = TAGS[a.role]
 
+    catch_up = False   # the first tick of a run without a cursor lists the last day; what is already closed by then carries nothing to do
     if os.path.exists(cursor_file):
         since = open(cursor_file).read().strip()
     else:
         # No cursor: a first run, or a fresh container (the state dir lives in the checkout and is not committed). A
         # design agent's questions arrived in such a gap and were never seen; start a day back, not five minutes.
         since = iso(datetime.now(timezone.utc) - timedelta(hours=a.catch_up_hours))
+        catch_up = True
     seen = set()
     if os.path.exists(seen_file):
         seen = set(open(seen_file).read().split())
@@ -297,6 +300,10 @@ def main():
             # comment still wakes: each changes the state or the text, adds for-<role>, or arrives through the comments.
             closed_at = i.get("closed_at") or ""
             text_hash = hashlib.sha1(((i.get("title") or "") + "\n" + (i.get("body") or "")).encode()).hexdigest()[:12]
+            # On the catch-up run (no cursor) an item that is already closed carries nothing to do: the first run after a
+            # repository's setup once woke on two PRs closed before the setup (0.4.49). Its comments still list.
+            if catch_up and i["state"] == "closed":
+                last[i["id"]] = f"{i['state']} {text_hash} {labels}"; continue
             now_seen = f"{i['state']} {text_hash} {labels}"
             if kind == "issue" and i["state"] == "closed" and closed_at:
                 if within(closed_at, my_merges.get(i["number"], "")):
@@ -336,6 +343,7 @@ def main():
             open(seen_file, "w").write("\n".join(sorted(seen)))
             open(ideas_file, "w").write("\n".join(str(n) for n in sorted(ideas)))
             open(last_file, "w").write("\n".join(f"{k} {v}" for k, v in sorted(last.items())))
+            catch_up = False   # from here on there is a cursor: later ticks list closes as input again
         except OSError as e:
             print(f"watch-github: cannot write state in {a.state_dir}: {e}", file=sys.stderr)
             sys.exit(3)

@@ -26,7 +26,7 @@ Keep at least 10 GB free; check at shift start. Build output, container images a
 ## Data and secrets
 
 - Never run a migration against a shared or production database without the lock and a backup, and never as part of a review round.
-- Secrets never appear in issues, PRs, changelog entries or screenshots. If one leaks, rotate it and say so in the report.
+- Secrets never appear in issues, PRs, changelog entries or screenshots. If one leaks, rotate it and say so in the report; if it reached a branch's commits, the PR is squash-merged and the branch deleted, so `main` never holds it (the review reference's merge rule).
 - Test data is synthetic. No production data in development, in screenshots or in subagent briefs.
 
 ## Where engineering runs
