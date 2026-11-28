@@ -4,6 +4,13 @@
 
 Newest first. Each entry: what was decided, by whom, and what it replaced. Open points stay marked open.
 
+## 2026-11-28, round 78 (a found watcher is not necessarily yours)
+
+- The third project's engineering agent, shift 2 (plugin 0.4.53, on the Mac now): the shift-end leftover check (`grep -F watch-github.py`) matched another project's live watcher, a child of that session's builder shell with that session's lock owner in its environment, and nothing in the line named the project, since a watcher's folder is its cwd; a shift taking "stop what you left running" literally could kill another project's watcher. The shift stopped its own through the harness's task handle and left the other alone by its parent and owner. The shift skill's end step now says so: stop your own watcher by the handle you started it with, and a process the grep found is yours only when its working directory is this checkout (`lsof -a -d cwd`, or `/proc/<pid>/cwd`) or its environment carries your lock owner id.
+- Review round 1 (fresh reviewer): two should-fix on wording, both right: the text never said how a shift learns its own owner id (`agentlock whoami`, now named), and the qualifier came one sentence after the grep it qualifies, so a reader acting clause by clause would kill first; the leftover clause now carries the rule inside it, and the end step's chain reads on. Notes: a dead earlier session's watcher whose cwd was a removed worktree is left alive by the rule (the safe side); the macOS commands are to be run once against a live watcher on the Mac; the project is named as on the Mac now.
+- Review round 2 (same reviewer): clean; `agentlock whoami` confirmed as the shift's own id (a builder's carries its `:name` suffix), the clause reads in action order.
+- Low tier (one document). Suite 770 checks.
+
 ## 2026-11-28, round 77 (the sweep's empty SwiftPM folders; one hand-back per run; the tripwire's second answer)
 
 - The Mac's engineering agent verified 0.4.53 on the machine (suite 767, nothing failed; the unread-state refusal and the branch refusal ended on their lines). The maintainer's own correction: for eighteen rounds it told the owner that the merged `feat-*` branches awaited deletion in the GitHub UI, from one early refusal of a manual delete through the proxy; the repository deletes head branches on merge and never had them. The owner said so; the reminder was never checked.
