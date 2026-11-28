@@ -1,9 +1,13 @@
 #!/bin/bash
 # Count and, with --delete, remove known toolchain debris in the temporary directory of a Mac that runs agents.
 #   tmp-sweep.sh [--delete] [--age-hours 24] [--warn-entries 10000] [DIR]
-# DIR defaults to $TMPDIR. Without --delete it only reports. --age-hours 0 means everything, a running build's
-# scratch included: never at the end of a shift while others may build. macOS clears its per-user temporary directory
-# around reboots, and an agent Mac stays up for months; measured on 2026-11-15 after 88 days: 61,173 entries,
+# DIR defaults to $TMPDIR. Without --delete it only reports. --age-hours 0 means everything (on macOS: everything older
+# than a minute), a running build's scratch included: never at the end of a shift while others may build. The age is
+# `find -mmin +N`, and the two finds read it differently: GNU find compares fractional minutes, so a just-made folder is
+# older than 0 min; BSD find truncates the age to whole minutes (a 59 s folder is 0 min, against its manual's "rounded
+# up"; measured on macOS, 2026-11-28), so there a folder is taken once it is at least N+1 full minutes old, 24 h plus up
+# to a minute at the default. macOS clears its per-user temporary directory around reboots, and an agent Mac stays up
+# for months; measured on 2026-11-15 after 88 days: 61,173 entries,
 # of which 56,663 `TemporaryDirectory.XXXXXX` folders holding a lone `.keep-directory` (SwiftPM on Xcode 27.2
 # leaves about five per build or test run), about 1,100 zero-length SwiftPM `.lock` files named after scratch
 # paths that no longer exist, and 947 `ibtoold-<pid>` folders of a finished Interface Builder tool, each holding
@@ -23,7 +27,7 @@ while [ $# -gt 0 ]; do
     --delete) delete=1; shift ;;
     --age-hours) age_hours="${2:-}"; case "$age_hours" in ''|*[!0-9]*) echo "--age-hours needs a number" >&2; exit 2 ;; esac; shift 2 ;;
     --warn-entries) warn_entries="${2:-}"; case "$warn_entries" in ''|*[!0-9]*) echo "--warn-entries needs a number" >&2; exit 2 ;; esac; shift 2 ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) dir="$1"; shift ;;
   esac
@@ -42,7 +46,7 @@ mins=$(( age_hours * 60 ))
 # The entry count by find, not ls: on macOS `ls -f` turns `.` and `..` on and a later `-A` does not turn them off.
 total=$(find "$dir" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | tr -dc '\0' | wc -c | tr -d ' ')
 [ "$total" -le "$warn_entries" ] || echo "warning: $total entries in $dir (more than $warn_entries): listings and globs there are slow or fail"
-old_enough() { [ -n "$(find "$1" -maxdepth 0 -mmin +"$mins" 2>/dev/null)" ]; }
+old_enough() { [ -n "$(find "$1" -maxdepth 0 -mmin +"$mins" 2>/dev/null)" ]; }   # fractional minutes on GNU find, whole on BSD (header)
 # Paths are read NUL-separated throughout: a name holding a newline would otherwise split into two, the second
 # relative to the caller's directory, and this script deletes.
 # 1. SwiftPM's TemporaryDirectory.XXXXXX folders holding only an empty .keep-directory (swift-driver writes it empty),
