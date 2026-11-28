@@ -47,6 +47,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$pr" ] || { echo "usage: pr-merge.sh <pr-number|branch> [--wait-mergeable SECONDS] [--method merge|squash|rebase] [--dry-run] [--strict] [--unaffected <path>]..." >&2; exit 2; }
+# Every refusal prints its reason, then a last line that says REFUSED, and exits 1: a shift once read only the last line
+# of the output, took the refusal for a merge, and closed the issue. Every exit after the usage check goes through it,
+# the branch lookup and the fetch included (the Mac found the unread-state exit without the line in 0.4.52, and the
+# review the three others); while the argument is still a branch name, the line names the branch.
+# The last line's tail is for the reader about to report: by default the issue gets no comment yet; a PR merged earlier
+# has had its merge and its comment, so that case says so instead (the Mac's note on 0.4.51; the second argument starts
+# with its own punctuation, so the line reads once).
+refuse() { echo "pr-merge.sh: refusing: $1" >&2; case "$pr" in *[!0-9]*) id="branch '$pr'" ;; *) id="#$pr" ;; esac; echo "pr-merge.sh: REFUSED $id; nothing merged${2:-, nothing to say on the issue yet}." >&2; exit 1; }
 case "$pr" in *[!0-9]*)   # a branch name: its one open PR (a shift pasted a branch and got the usage line)
   # A gh failure (no GitHub remote, a bad token, a 5xx) is not "no PR": gh's own message stays visible and the script
   # stops; a fork's PR with the same branch name is not this repository's (isCrossRepository).
@@ -54,34 +62,28 @@ case "$pr" in *[!0-9]*)   # a branch name: its one open PR (a shift pasted a bra
   # itself a fork, which a project forked from elsewhere always is; a deleted fork's head.repo is null).
   # The name reaches jq through the environment, not as program text: interpolated, a name holding `" or .number == 7 or "`
   # would have selected another PR (gh's jq resolves `env.NAME`).
-  nums=$(PR_BRANCH="$pr" gh api "repos/{owner}/{repo}/pulls?state=open&per_page=100" --paginate --jq '.[] | select(.head.ref == env.PR_BRANCH and .head.repo != null and .head.repo.full_name == .base.repo.full_name) | .number') || { echo "pr-merge.sh: cannot list the open PRs for branch '$pr'; see gh's message above" >&2; exit 1; }
+  nums=$(PR_BRANCH="$pr" gh api "repos/{owner}/{repo}/pulls?state=open&per_page=100" --paginate --jq '.[] | select(.head.ref == env.PR_BRANCH and .head.repo != null and .head.repo.full_name == .base.repo.full_name) | .number') || refuse "cannot list the open PRs for branch '$pr'; see gh's message above, if any"
   case "$(printf '%s\n' "$nums" | grep -c .)" in
-    0) echo "pr-merge.sh: no open PR has the head branch '$pr'" >&2; exit 1 ;;
+    0) refuse "no open PR has the head branch '$pr'" ;;
     1) echo "pr-merge.sh: branch $pr is #$nums"; pr="$nums" ;;
-    *) echo "pr-merge.sh: more than one open PR has the head branch '$pr' ($(printf '%s\n' "$nums" | tr '\n' ' ' | sed 's/ $//')); give the number" >&2; exit 1 ;;
+    *) refuse "more than one open PR has the head branch '$pr' ($(printf '%s\n' "$nums" | tr '\n' ' ' | sed 's/ $//')); give the number" ;;
   esac ;;
 esac
 poll="${PR_MERGE_POLL:-5}"
-# Every refusal prints its reason, then a last line that says REFUSED, and exits 1: a shift once read only the last line
-# of the output, took the refusal for a merge, and closed the issue.
-# The last line's tail is for the reader about to report: by default the issue gets no comment yet; a PR merged earlier
-# has had its merge and its comment, so that case says so instead (the Mac's note on 0.4.51; the second argument starts
-# with its own punctuation, so the line reads once).
-refuse() { echo "pr-merge.sh: refusing: $1" >&2; echo "pr-merge.sh: REFUSED #$pr; nothing merged${2:-, nothing to say on the issue yet}." >&2; exit 1; }
 # The PR's state as `gh pr view` named it: MERGED, OPEN or CLOSED.
 pr_state() { gh api "repos/{owner}/{repo}/pulls/$1" --jq 'if .merged then "MERGED" else (.state | ascii_upcase) end'; }
-state=$(pr_state "$pr") || { echo "pr-merge.sh: cannot read #$pr" >&2; exit 1; }
+state=$(pr_state "$pr") || refuse "cannot read #$pr; see gh's message above, if any (no GitHub remote here, a bad token, an outage, or a clone whose .git is gone)"
 if [ "$state" = MERGED ]; then refuse "#$pr is MERGED, not OPEN; nothing to merge" " by this run: #$pr was merged earlier and nothing changed"; fi
 [ "$state" = OPEN ] || refuse "#$pr is ${state:-unreadable}, not OPEN; nothing to merge"
 base=$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq .base.ref) || base=""; head=$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq .head.ref) || head=""
-[ -n "$base" ] && [ -n "$head" ] || { echo "pr-merge.sh: cannot read the branches of #$pr" >&2; exit 1; }
+[ -n "$base" ] && [ -n "$head" ] || refuse "cannot read the branches of #$pr"
 # The two tips, fetched into refs of this script's own, named for the PR and removed on exit: what the comparison
 # sees is what origin has now, and a run for another PR in the same repository does not mix with this one.
 rb="refs/pr-merge/$pr/base"; rh="refs/pr-merge/$pr/head"
 trap 'git update-ref -d "$rb" 2>/dev/null; git update-ref -d "$rh" 2>/dev/null' EXIT
 refresh() {
   git fetch -q origin "+refs/heads/$base:$rb" "+refs/heads/$head:$rh" \
-    || { echo "pr-merge.sh: cannot fetch $base and $head from origin; run this from the project checkout" >&2; exit 1; }
+    || refuse "cannot fetch $base and $head from origin; run this from the project checkout"
   behind=$(git rev-list --count "$rh..$rb")
   # A path the PR itself changes is one its build sees: --unaffected cannot name it (a flag copied from another PR's merge).
   if [ -n "$unaff" ] && [ "$behind" -gt 0 ]; then

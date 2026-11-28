@@ -1382,7 +1382,7 @@ case "$*" in
   # MERGED/OPEN/CLOSED, mergeable true/false/null to MERGEABLE/CONFLICTING/UNKNOWN) are what the tests exercise (review 65).
   "api repos/{owner}/{repo}/pulls?state=open"*) f="${@: -1}"; case "${PR_BRANCH:-}" in broken) echo "HTTP 401: Bad credentials" >&2; exit 1 ;; esac; jq -r "$f" "$d/pulls.json" ;;
   "api repos/{owner}/{repo}/pulls/"*)
-    f="${@: -1}"; st=$(cat "$d/state"); mg=$(cat "$d/mergeable" 2>/dev/null || echo UNKNOWN)
+    f="${@: -1}"; [ -f "$d/read-fails" ] && { echo "unable to expand placeholder in path: not a git repository" >&2; exit 1; }; st=$(cat "$d/state"); mg=$(cat "$d/mergeable" 2>/dev/null || echo UNKNOWN)
     case "$f" in
       *.merged*)
         if [ -f "$d/state-reads" ]; then r=$(( $(cat "$d/state-reads") + 1 )); echo $r > "$d/state-reads"; [ -f "$d/merged-visible-at" ] && [ "$r" -lt "$(cat "$d/merged-visible-at")" ] && st=OPEN; fi ;;
@@ -1394,6 +1394,7 @@ case "$*" in
     esac
     case "$st" in MERGED) merged=true; state=closed ;; CLOSED) merged=false; state=closed ;; *) merged=false; state=open ;; esac
     case "$mg" in MERGEABLE) mable=true ;; CONFLICTING) mable=false ;; *) mable=null ;; esac
+    case "$f" in .base.ref) [ -f "$d/no-base" ] && { echo "HTTP 502 Bad Gateway" >&2; exit 1; } ;; .head.ref) [ -f "$d/no-head" ] && { echo "HTTP 502 Bad Gateway" >&2; exit 1; } ;; esac   # one branch read fails after the state read passed
     printf '{"merged":%s,"state":"%s","mergeable":%s,"base":{"ref":"main"},"head":{"ref":"feature"}}' "$merged" "$state" "$mable" | jq -r "$f" ;;
   "api -X PUT repos/{owner}/{repo}/pulls/"*"/merge "*) if [ -f "$d/merge-fails" ]; then echo "HTTP 405: Pull Request is not mergeable" >&2; exit 1; fi; echo "$*" > "$d/merge-call"; echo MERGED > "$d/state"; echo 0 > "$d/state-reads"; echo '{"merged":true}' ;;
   "pr "*|"issue "*|"repo "*|"label "*) echo "stub gh: GraphQL is not available here: $*" >&2; exit 1 ;;
@@ -1428,6 +1429,17 @@ JSON
   pm() { ( cd "$mg/co" && STUB="$mg/stub" PR_MERGE_POLL=0 PATH="$mg/bin:$PATH" bash "$here/scripts/pr-merge.sh" "$@" ); }
   reset_stub; echo MERGED > "$mg/stub/state"; out=$(pm 7 2>&1); rc=$?; check "merge: a PR that is not OPEN is refused, exit 1" $rc 1
   [ "$(printf '%s\n' "$out" | tail -1)" = "pr-merge.sh: REFUSED #7; nothing merged by this run: #7 was merged earlier and nothing changed." ] && ok "merge: the already-MERGED refusal ends on the REFUSED line, saying the merge is in the past (review 68, 0.4.52)" || bad "MERGED last line: $(printf '%s\n' "$out" | tail -1)"
+  # The fetch fails (no origin: a checkout that is not the project's): the REFUSED line too (review 76, round 1).
+  rm -rf "$mg/co-noremote"; cp -R "$mg/co" "$mg/co-noremote"; git -C "$mg/co-noremote" remote remove origin
+  reset_stub; out=$( cd "$mg/co-noremote" && STUB="$mg/stub" PR_MERGE_POLL=0 PATH="$mg/bin:$PATH" bash "$here/scripts/pr-merge.sh" 7 2>&1 ); rc=$?
+  [ $rc = 1 ] && printf '%s' "$out" | grep -q "refusing: cannot fetch main and feature from origin; run this from the project checkout" && [ "$(printf '%s\n' "$out" | tail -1)" = "pr-merge.sh: REFUSED #7; nothing merged, nothing to say on the issue yet." ] && ! grep -q "pulls/7/merge" "$mg/stub/calls" && ok "merge: a failed fetch is refused through the REFUSED line (0.4.53)" || bad "no origin: rc=$rc $out"
+  # A PR whose state cannot be read (a clone whose .git macOS's cleanup emptied, on the Mac with 0.4.52) ends on the REFUSED line too.
+  reset_stub; touch "$mg/stub/read-fails"; out=$(pm 7 2>&1); rc=$?
+  [ $rc = 1 ] && printf '%s' "$out" | grep -q "not a git repository" && printf '%s' "$out" | grep -q "refusing: cannot read #7; see gh's message above" && [ "$(printf '%s\n' "$out" | tail -1)" = "pr-merge.sh: REFUSED #7; nothing merged, nothing to say on the issue yet." ] && ! grep -q "pulls/7/merge" "$mg/stub/calls" && ok "merge: an unreadable PR is refused through the REFUSED line, gh's message kept (0.4.53)" || bad "unreadable PR: rc=$rc $out"
+  for side in base head; do
+    reset_stub; touch "$mg/stub/no-$side"; out=$(pm 7 2>&1); rc=$?
+    [ $rc = 1 ] && printf '%s' "$out" | grep -q "HTTP 502" && printf '%s' "$out" | grep -q "refusing: cannot read the branches of #7" && [ "$(printf '%s\n' "$out" | tail -1)" = "pr-merge.sh: REFUSED #7; nothing merged, nothing to say on the issue yet." ] && ! grep -q "pulls/7/merge" "$mg/stub/calls" && ok "merge: a $side read that fails after the state read is refused through the REFUSED line (0.4.53)" || bad "no $side: rc=$rc $out"
+  done
   reset_stub; echo CLOSED > "$mg/stub/state"; out=$(pm 7 2>&1); printf '%s' "$out" | grep -q "is CLOSED, not OPEN" && ! grep -q "pulls/7/merge" "$mg/stub/calls" && ok "merge: a closed PR: the message says so and nothing is merged" || bad "closed PR: $out"
   [ "$(printf '%s\n' "$out" | tail -1)" = "pr-merge.sh: REFUSED #7; nothing merged, nothing to say on the issue yet." ] && ok "merge: the CLOSED refusal keeps the default tail (the issue gets no comment yet)" || bad "CLOSED last line: $(printf '%s\n' "$out" | tail -1)"
   # main moves past the branch by a document only: the merge goes on and says so (a shift was refused six times for state-file commits).
@@ -1461,13 +1473,13 @@ JSON
   pm 7 --unaffected ../x >/dev/null 2>&1; check "merge: --unaffected ../x is a usage error" $? 2
   reset_stub; pm 7 --dry-run >/dev/null 2>&1; grep -q "^pr \|^issue \|^repo " "$mg/stub/calls" && bad "merge: a gh pr/issue/repo call was made (GraphQL, refused in a cloud session)" || ok "merge: every gh call is a REST api call (0.4.42)"
   reset_stub; out=$(pm feature --dry-run --unaffected src --unaffected srcx --unaffected app/src 2>&1); rc=$?; [ $rc = 0 ] && printf '%s' "$out" | grep -q "^pr-merge.sh: branch feature is #7" && printf '%s' "$out" | grep -q "dry run: #7 (feature into main" && ok "merge: a branch name resolves to its open PR (0.4.39)" || bad "branch name: rc=$rc $out"
-  reset_stub; out=$(pm nosuch --dry-run 2>&1); rc=$?; [ $rc = 1 ] && printf '%s' "$out" | grep -q "no open PR has the head branch 'nosuch'" && ! grep -q "pr view" "$mg/stub/calls" && ok "merge: a branch with no open PR is refused before any PR read" || bad "unknown branch: rc=$rc $out"
-  reset_stub; out=$(pm twice --dry-run 2>&1); rc=$?; [ $rc = 1 ] && printf '%s' "$out" | grep -q "more than one open PR has the head branch 'twice' (9 10); give the number" && ok "merge: an ambiguous branch is refused with the numbers" || bad "ambiguous branch: rc=$rc $out"
+  reset_stub; out=$(pm nosuch --dry-run 2>&1); rc=$?; [ $rc = 1 ] && printf '%s' "$out" | grep -q "no open PR has the head branch 'nosuch'" && ! grep -q "pr view" "$mg/stub/calls" && [ "$(printf '%s\n' "$out" | tail -1)" = "pr-merge.sh: REFUSED branch 'nosuch'; nothing merged, nothing to say on the issue yet." ] && ok "merge: a branch with no open PR is refused before any PR read, ending on a REFUSED line that names the branch (0.4.53)" || bad "unknown branch: rc=$rc $out"
+  reset_stub; out=$(pm twice --dry-run 2>&1); rc=$?; [ $rc = 1 ] && printf '%s' "$out" | grep -q "more than one open PR has the head branch 'twice' (9 10); give the number" && [ "$(printf '%s\n' "$out" | tail -1)" = "pr-merge.sh: REFUSED branch 'twice'; nothing merged, nothing to say on the issue yet." ] && ok "merge: an ambiguous branch is refused with the numbers, ending on the REFUSED line (0.4.53)" || bad "ambiguous branch: rc=$rc $out"
   reset_stub; out=$(pm 'nosuch" or .number == 7 or "' --dry-run 2>&1); rc=$?; [ $rc = 1 ] && printf '%s' "$out" | grep -q "no open PR has the head branch" && ! printf '%s' "$out" | grep -q "is #7" && ok "merge: a branch name shaped like jq cannot select another PR (review 65, round 3)" || bad "jq injection: rc=$rc $out"
   reset_stub; out=$(pm forked --dry-run 2>&1); rc=$?; [ $rc = 1 ] && printf '%s' "$out" | grep -q "no open PR has the head branch 'forked'" && ok "merge: a fork's PR on the branch is not this repository's (review 65)" || bad "fork PR: rc=$rc $out"
   reset_stub; out=$(pm feature --dry-run 2>&1); printf '%s' "$out" | grep -q "branch feature is #7" && ! printf '%s' "$out" | grep -q "more than one" && ok "merge: a deleted fork's PR on the same branch does not make it ambiguous" || bad "deleted fork: $out"
   pm 7 feature >/dev/null 2>&1; check "merge: a number and a branch together are a usage error" $? 2
-  reset_stub; out=$(pm broken --dry-run 2>&1); rc=$?; [ $rc = 1 ] && printf '%s' "$out" | grep -q "HTTP 401: Bad credentials" && printf '%s' "$out" | grep -q "cannot list the open PRs for branch 'broken'" && ! printf '%s' "$out" | grep -q "no open PR" && ok "merge: a gh failure on the branch lookup shows gh's message and is not read as no PR (review 62)" || bad "gh failure on branch: rc=$rc $out"
+  reset_stub; out=$(pm broken --dry-run 2>&1); rc=$?; [ $rc = 1 ] && printf '%s' "$out" | grep -q "HTTP 401: Bad credentials" && printf '%s' "$out" | grep -q "cannot list the open PRs for branch 'broken'" && [ "$(printf '%s\n' "$out" | tail -1)" = "pr-merge.sh: REFUSED branch 'broken'; nothing merged, nothing to say on the issue yet." ] && ! printf '%s' "$out" | grep -q "no open PR" && ok "merge: a gh failure on the branch lookup shows gh's message and is not read as no PR (review 62)" || bad "gh failure on branch: rc=$rc $out"
   # the PR itself touches src/: src cannot be --unaffected (review 60, round 3)
   ( cd "$mg/co" && gitm checkout -q feature && mkdir -p src && echo f > src/f.swift && gitm add -A && gitm commit -q -m ownsrc && gitm push -q origin feature && gitm checkout -q main )
   reset_stub; out=$(pm 7 --dry-run --unaffected src --unaffected srcx --unaffected app/src 2>&1); rc=$?; [ $rc = 1 ] && printf '%s' "$out" | grep -q "refusing: --unaffected names a path #7 (feature) itself changes (src/f.swift)" && ok "merge: a path the PR itself changes cannot be --unaffected" || bad "own path: rc=$rc $out"
