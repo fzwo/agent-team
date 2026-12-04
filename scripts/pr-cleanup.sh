@@ -111,7 +111,30 @@ fi
 current=$(git branch --show-current)
 if git show-ref --verify --quiet "refs/heads/$branch"; then
   if [ "$current" = "$branch" ]; then
-    echo "branch $branch is checked out here; switch away first" >&2; failed=1
+    # A cloud session's checkout is the PR's own branch, so every cleanup there ended "incomplete" (0.4.59). With a clean
+    # tree, switch to the PR's base first; with changes, or no base to switch to, refuse as before.
+    base=$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq '.base.ref // ""' 2>/dev/null || true)
+    if [ -n "$(git status --porcelain)" ]; then
+      echo "branch $branch is checked out here and the tree has changes; commit or drop them, or switch away first" >&2; failed=1
+    elif [ -z "$base" ] || [ "$base" = "$branch" ]; then
+      echo "branch $branch is checked out here and the PR's base is unknown; switch away first" >&2; failed=1
+    elif ! git switch -q "$base" 2>/dev/null; then
+      echo "branch $branch is checked out here and $base cannot be checked out; switch away first" >&2; failed=1
+    else
+      echo "switched from $branch to $base (the branch was checked out here and the tree clean)"
+      # A clean tree says nothing about unpushed commits (the review probed one being lost), so the tip is compared with
+      # what the PR merged: a tip at or behind the PR's head went into the base whatever the merge method (a squash leaves
+      # no ancestor relation). Failing that, a tip that is an ancestor of the base, brought up to the remote first, went in
+      # by a merge commit. Anything else holds commits the merge did not take and stays (not `git branch -d`: with an
+      # upstream set it compares with the remote branch, and a commit pushed after the merge would go with it).
+      head_sha=$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq '.head.sha // ""' 2>/dev/null || true); tip=$(git rev-parse "refs/heads/$branch")
+      git pull -q --ff-only origin "$base" 2>/dev/null || echo "note: could not bring $base up to the remote; comparing with the local one"
+      if [ -n "$head_sha" ] && { [ "$tip" = "$head_sha" ] || git merge-base --is-ancestor "$tip" "$head_sha" 2>/dev/null; }; then
+        if git branch -D "$branch"; then echo "deleted local branch $branch (its tip is what the PR merged)"; else echo "could not delete local branch $branch" >&2; failed=1; fi
+      elif git merge-base --is-ancestor "$tip" HEAD 2>/dev/null; then
+        if git branch -D "$branch"; then echo "deleted local branch $branch (merged into $base)"; else echo "could not delete local branch $branch" >&2; failed=1; fi
+      else echo "branch $branch has commits the PR did not merge and $base does not have; left as it is (push or merge them, or delete it by hand)" >&2; failed=1; fi
+    fi
   elif git branch -D "$branch"; then
     echo "deleted local branch $branch"
   else

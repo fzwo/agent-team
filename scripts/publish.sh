@@ -41,6 +41,11 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/tree"
 git -C "$src" archive HEAD | tar -x -C "$work/tree"
 [ -f "$work/tree/.claude-plugin/plugin.json" ] || { echo "publish.sh: the export of $src has no .claude-plugin/plugin.json; not a plugin tree" >&2; exit 2; }
+# A tar that writes an archive's outward symlinks as plain files holding their target (the maintainer's cloud container,
+# 2026-12, through a wrapper that exits 0) would publish a link as a file with its target as text: refuse when the
+# export holds fewer symlinks than the source tree.
+src_links=$(git -C "$src" ls-files -s | awk '$1 == "120000"' | wc -l | tr -d ' '); tree_links=$(find "$work/tree" -type l | wc -l | tr -d ' ')
+[ "$src_links" = "$tree_links" ] || { echo "publish.sh: the export changed $((src_links - tree_links)) symlink(s) into files (this tar does not keep links); publish from a machine whose tar keeps them" >&2; exit 1; }
 python3 -I "$here/scripts/publish-subs.py" "$work/tree" || { echo "publish.sh: not publishable, see above" >&2; exit 1; }
 # The public clone, the tool's own: cloned when absent, then made equal to the remote's main (or unborn when the
 # remote is still empty), so the one commit made below sits directly on what is published.
