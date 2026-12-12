@@ -28,7 +28,11 @@ is behind the cursor by then), nor an echo of R's own actions: an issue closed w
 three minutes of R's merged PR that named it or of R's own newest comment, or an issue
 seen before whose state, title and body are as last seen and that gained no for-R label
 (a label, assignee or milestone edit without a comment); the state file watch-R.last
-holds each issue's state, a hash of its text and its labels as last seen. A run without
+holds each issue's state, a hash of its text and its labels as last seen. An issue that
+file does not hold yet (a fresh container, or one R only commented on), updated within three
+minutes of R's own newest comment without gaining for-R, is taken as R's own label edit and
+written to the file; an owner's edit or reopen in those minutes without a comment is the
+accepted loss, once per issue. A run without
 a cursor (the catch-up) lists nothing that is already closed. Agent comments on
 issues labelled `idea` are skipped; the owner's are not. An owner's `decision`
 issue addressed to no role wakes on its opening and its comments, not its edits. Inline review comments
@@ -297,7 +301,9 @@ def main():
             # short enough that the owner's close later in the hour still wakes); and an issue seen before whose state,
             # title and body are as last seen and that gained no label for this role (a label, assignee or milestone
             # edit without a comment: the session labelled it). The owner's own close, relabel for this role, edit or
-            # comment still wakes: each changes the state or the text, adds for-<role>, or arrives through the comments.
+            # comment still wakes: each changes the state or the text, adds for-<role>, or arrives through the comments
+            # (except, on an issue not in the last-seen file, an edit or reopen within three minutes of this role's own
+            # comment: the skip above).
             closed_at = i.get("closed_at") or ""
             text_hash = hashlib.sha1(((i.get("title") or "") + "\n" + (i.get("body") or "")).encode()).hexdigest()[:12]
             # On the catch-up run (no cursor) an item that is already closed carries nothing to do: the first run after a
@@ -311,6 +317,14 @@ def main():
                 if ob and ob[1] and within(closed_at, ob[0]):
                     last[i["id"]] = now_seen; continue
             prev = last.get(i["id"])
+            # The routing skip above, for any label, on an issue the last-seen file does not hold (a cloud container starts
+            # without the file; an issue this role only commented on never reached the lines that write it): an update within
+            # three minutes of our own newest comment that did not add our label is taken as our own label edit in the same
+            # turn as the comment, and the issue is written to the file, so the loss is one update per issue: an owner's edit
+            # or reopen in those three minutes without a comment (the comment list carries a comment). From then on the
+            # last-seen check below tells our label edit from the owner's edit (one shift woke four times on its own labels).
+            if kind == "issue" and prev is None and (known or i.get("created_at", "") < since) and ob and ob[1] and within(i["updated_at"], ob[0]) and f"for-{a.role}" not in labels.split(","):
+                last[i["id"]] = now_seen; continue
             if kind == "issue" and prev is not None:
                 parts = prev.split(" ", 2) + ["", ""]
                 prev_state, prev_hash, prev_labels = parts[0], parts[1], parts[2]

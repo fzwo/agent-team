@@ -732,6 +732,44 @@ GH
   printf '%s' "$out" | grep -q "#13 issue" && bad "an old issue bumped by our own comment listed" || ok "an old issue bumped by our own comment does not wake"
   printf '%s' "$out" | grep -q "#14 issue by design" && ok "an old issue bumped by the owner's comment is listed" || bad "owner-bumped old issue missing"
   printf '%s' "$out" | grep -q "#30 PR" && bad "a PR updated by a push listed" || ok "a PR updated by a push does not wake"
+  # Our own label edit in the same turn as our own comment, on an issue this (fresh) container has never seen: not input;
+  # the owner's label edit later, or one that puts our label on, is (issue 74, a cloud shift on 0.4.59; 0.4.61).
+  mkdir -p "$work/ownlab/.agent-team" "$work/ownlabbin"
+  t0=$(python3 -c 'import datetime; d=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(minutes=30); print(d.strftime("%Y-%m-%dT%H:%M:%SZ"))')
+  t1=$(python3 -c 'import datetime; d=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(minutes=29); print(d.strftime("%Y-%m-%dT%H:%M:%SZ"))')
+  t2=$(python3 -c 'import datetime; d=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(minutes=20); print(d.strftime("%Y-%m-%dT%H:%M:%SZ"))')
+  printf '#!/bin/bash\nurl="${@: -1}"\ncase "$url" in *"/issues/comments?"*) echo %s ;; *"/issues?"*) echo %s ;; *) echo "[]" ;; esac\n' \
+    "'[{\"id\":71,\"updated_at\":\"$t0\",\"issue_url\":\"https://api.github.com/repos/x/y/issues/95\",\"body\":\"[engineering]\\nanswered, labelling owner\"},{\"id\":72,\"updated_at\":\"$t0\",\"issue_url\":\"https://api.github.com/repos/x/y/issues/96\",\"body\":\"[engineering]\\nanswered\"},{\"id\":73,\"updated_at\":\"$t0\",\"issue_url\":\"https://api.github.com/repos/x/y/issues/97\",\"body\":\"[engineering]\\nanswered\"}]'" \
+    "'[{\"id\":950,\"number\":95,\"created_at\":\"2026-10-01T00:00:00Z\",\"updated_at\":\"$t1\",\"state\":\"open\",\"title\":\"Owner question, labelled by us\",\"labels\":[{\"name\":\"owner\"}],\"body\":\"the owner asks\"},{\"id\":960,\"number\":96,\"created_at\":\"2026-10-01T00:00:00Z\",\"updated_at\":\"$t2\",\"state\":\"open\",\"title\":\"Owner relabelled it later\",\"labels\":[{\"name\":\"owner\"}],\"body\":\"the owner asks\"},{\"id\":970,\"number\":97,\"created_at\":\"2026-10-01T00:00:00Z\",\"updated_at\":\"$t1\",\"state\":\"open\",\"title\":\"Routed to us within the window\",\"labels\":[{\"name\":\"for-engineering\"}],\"body\":\"the owner asks\"}]'" > "$work/ownlabbin/gh"; chmod +x "$work/ownlabbin/gh"
+  lout=$(cd "$work/ownlab" && HOME="$work/whome" PATH="$work/ownlabbin:$PATH" python3 "$here/scripts/watch-github.py" --role engineering --repo x/y --once 2>&1)
+  printf '%s' "$lout" | grep -q "#95 issue" && bad "watcher: our own label edit a minute after our own comment woke us (issue 74): $lout" || ok "watcher: our own label edit in the turn of our own comment is not input, even with no last-seen file (0.4.61)"
+  printf '%s' "$lout" | grep -q "#96 issue by owner" && ok "watcher: an update ten minutes after our comment (the owner's) is input" || bad "watcher: the owner's later edit was dropped: $lout"
+  printf '%s' "$lout" | grep -q "#97 issue by owner" && ok "watcher: a label for us within the window is input" || bad "watcher: our label within the window was dropped: $lout"
+  grep -q "^950 open" "$work/ownlab/.agent-team/watch-engineering.last" && ok "watcher: the skipped issue is written to the last-seen file (review 87, round 2: the loss is one update per issue)" || bad "watcher: the skipped issue is not in the last-seen file: $(cat "$work/ownlab/.agent-team/watch-engineering.last")"
+  # Tick 2 on the same fixture: our comment again, just ahead of the cursor, and the owner's body edit within the window; #95 is known now, so the edit is input.
+  v0=$(python3 -c 'import datetime; d=datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(minutes=1); print(d.strftime("%Y-%m-%dT%H:%M:%SZ"))')
+  v1=$(python3 -c 'import datetime; d=datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(minutes=2); print(d.strftime("%Y-%m-%dT%H:%M:%SZ"))')
+  printf '#!/bin/bash\nurl="${@: -1}"\ncase "$url" in *"/issues/comments?"*) echo %s ;; *"/issues?"*) echo %s ;; *) echo "[]" ;; esac\n' \
+    "'[{\"id\":74,\"updated_at\":\"$v0\",\"issue_url\":\"https://api.github.com/repos/x/y/issues/95\",\"body\":\"[engineering]\\nanswered again\"}]'" \
+    "'[{\"id\":950,\"number\":95,\"created_at\":\"2026-10-01T00:00:00Z\",\"updated_at\":\"$v1\",\"state\":\"open\",\"title\":\"Owner question, labelled by us\",\"labels\":[{\"name\":\"owner\"}],\"body\":\"the owner asks, and more\"}]'" > "$work/ownlabbin/gh"; chmod +x "$work/ownlabbin/gh"
+  lout=$(cd "$work/ownlab" && HOME="$work/whome" PATH="$work/ownlabbin:$PATH" python3 "$here/scripts/watch-github.py" --role engineering --repo x/y --once 2>&1)
+  printf '%s' "$lout" | grep -q "#95 issue by owner" && ok "watcher: the owner's edit within the window on the next tick is input, since the skipped issue is known by then" || bad "watcher: the owner's edit after a skipped tick was dropped: $lout"
+  # On a known issue the last-seen file tells our label edit from the owner's edit, so the skip above does not apply there (review 87):
+  # tick 1 records #98 and #99 as the owner opened them; tick 2 has our comment on both, then within the window #98 gains our
+  # `owner` label (not input) and #99's body changes (the owner's edit: input). The timestamps lie just ahead of the cursor.
+  mkdir -p "$work/ownlab2/.agent-team" "$work/ownlab2bin"
+  u0=$(python3 -c 'import datetime; d=datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(minutes=1); print(d.strftime("%Y-%m-%dT%H:%M:%SZ"))')
+  u1=$(python3 -c 'import datetime; d=datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(minutes=2); print(d.strftime("%Y-%m-%dT%H:%M:%SZ"))')
+  printf '#!/bin/bash\nurl="${@: -1}"\ncase "$url" in *"/issues/comments?"*) echo "[]" ;; *"/issues?"*) echo %s ;; *) echo "[]" ;; esac\n' \
+    "'[{\"id\":980,\"number\":98,\"created_at\":\"$t1\",\"updated_at\":\"$t1\",\"state\":\"open\",\"title\":\"Owner question A\",\"labels\":[],\"body\":\"the owner asks A\"},{\"id\":990,\"number\":99,\"created_at\":\"$t1\",\"updated_at\":\"$t1\",\"state\":\"open\",\"title\":\"Owner question B\",\"labels\":[],\"body\":\"the owner asks B\"}]'" > "$work/ownlab2bin/gh"; chmod +x "$work/ownlab2bin/gh"
+  lout=$(cd "$work/ownlab2" && HOME="$work/whome" PATH="$work/ownlab2bin:$PATH" python3 "$here/scripts/watch-github.py" --role engineering --repo x/y --once 2>&1)
+  printf '%s' "$lout" | grep -q "#98 issue by owner" && printf '%s' "$lout" | grep -q "#99 issue by owner" && grep -q "^980 open" "$work/ownlab2/.agent-team/watch-engineering.last" || bad "watcher: tick 1 did not record the two owner issues: $lout"
+  printf '#!/bin/bash\nurl="${@: -1}"\ncase "$url" in *"/issues/comments?"*) echo %s ;; *"/issues?"*) echo %s ;; *) echo "[]" ;; esac\n' \
+    "'[{\"id\":81,\"updated_at\":\"$u0\",\"issue_url\":\"https://api.github.com/repos/x/y/issues/98\",\"body\":\"[engineering]\\nanswered A\"},{\"id\":82,\"updated_at\":\"$u0\",\"issue_url\":\"https://api.github.com/repos/x/y/issues/99\",\"body\":\"[engineering]\\nanswered B\"}]'" \
+    "'[{\"id\":980,\"number\":98,\"created_at\":\"$t1\",\"updated_at\":\"$u1\",\"state\":\"open\",\"title\":\"Owner question A\",\"labels\":[{\"name\":\"owner\"}],\"body\":\"the owner asks A\"},{\"id\":990,\"number\":99,\"created_at\":\"$t1\",\"updated_at\":\"$u1\",\"state\":\"open\",\"title\":\"Owner question B\",\"labels\":[],\"body\":\"the owner asks B, and more\"}]'" > "$work/ownlab2bin/gh"; chmod +x "$work/ownlab2bin/gh"
+  lout=$(cd "$work/ownlab2" && HOME="$work/whome" PATH="$work/ownlab2bin:$PATH" python3 "$here/scripts/watch-github.py" --role engineering --repo x/y --once 2>&1)
+  printf '%s' "$lout" | grep -q "#98 issue" && bad "watcher: our own label edit on a known issue woke us: $lout" || ok "watcher: our own label edit on a known issue within the window is not input (the last-seen check)"
+  printf '%s' "$lout" | grep -q "#99 issue by owner" && ok "watcher: on a known issue, the owner's body edit within the window of our comment is input (review 87: the skip is for unknown issues only)" || bad "watcher: the owner's edit on a known issue was dropped: $lout"
   printf '%s' "$out" | grep -q "#31 PR" && ok "a new PR is listed once" || bad "new PR missing"
   printf '%s' "$out" | grep -q "#33 PR" && bad "the other role's unlabelled PR listed" || ok "the other role's housekeeping PR does not wake"
   printf '%s' "$out" | grep -q "#34 PR by design" && ok "the other role's PR labelled for this role is listed" || bad "labelled design PR missing"
