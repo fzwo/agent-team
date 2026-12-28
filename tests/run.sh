@@ -1225,17 +1225,23 @@ if run shift; then echo "shift"
   cat > "$work/shift/bin/tmux" <<'STUB'
 #!/bin/bash
 echo "$*" >> "$TMUX_STUB_LOG"
+vn() { printf '%s' "$1" | tr -c 'A-Za-z0-9' _; }   # a session name as a variable-name suffix (a foreign name may hold spaces)
 case "$1" in
   has-session) grep -qx "${3#=}" "$TMUX_STUB_ALIVE" ;;
   display-message) cat "$TMUX_STUB_CUR" ;;
-  list-panes) case "$*" in *pane_pid*) printf '%s\n' 4194305 "${TMUX_STUB_PANEPID:-4194306}" ;;   # two panes: the owner's extra window first, the shift's own second (pids above any real one)
+  list-sessions) case "$*" in *agent_team_project*) while read -r s; do v="TMUX_STUB_OPT_$(vn "$s")"; echo "${!v:-}|$s"; done < "$TMUX_STUB_ALIVE" ;; *) cat "$TMUX_STUB_ALIVE" ;; esac ;;
+  list-clients) n="${3#=}"; [ "$n" = "${TMUX_STUB_ATTACHED:-none}" ] && echo client0 ;;
+  show-option|set-option) case "$3$4" in *=*) echo "no such session: $3 $4" >&2; exit 1 ;; esac; if [ "$1" = show-option ]; then v="TMUX_STUB_SHIFT_$(vn "$4")"; printf '%s\n' "${!v:-}"; fi ;;   # tmux 3.4: options take a bare name, not =name (set-option's is $3, show-option's $4)
+  list-panes) case "$*" in *pane_pid*) v="TMUX_STUB_PANEPID_$(vn "${4#=}")"; printf '%s\n' 4194305 "${!v:-${TMUX_STUB_PANEPID:-4194306}}" ;;   # two panes: the owner's extra window first, the shift's own second (pids above any real one)
       *) n="${4#=}"; if [ "$n" = "${TMUX_STUB_DISC:-none}" ]; then printf '%%0\n%%disc\n'; elif [ "$n" = "${TMUX_STUB_AUTH:-none}" ]; then printf '%%auth\n'; else printf '%%0\n'; fi ;; esac ;;   # pane ids: the archived session's text sits in its second pane
   kill-session) grep -vx "${3#=}" "$TMUX_STUB_ALIVE" > "$TMUX_STUB_ALIVE.t"; mv "$TMUX_STUB_ALIVE.t" "$TMUX_STUB_ALIVE" ;;
   new-session) echo "$4" >> "$TMUX_STUB_ALIVE" ;;
   show-environment) printf '%s\n' "-CLAUDE_GONE" "CLAUDE_SERVER_LEAK=x_CLAUDE_INVAL=1" "TERM=screen" ;;   # a removed variable, a flattened multi-line value, an unrelated one
   run-shell) ;;
   capture-pane) case "$*" in *" %disc"*) printf '%s\n' "Remote Control disconnected — this session was ended or archived from another" "  device or app (code 4090)" ;;
-    *" %auth"*) echo "Remote Control disconnected — run /login to restore Remote Control" ;; *) echo "shift $TMUX_STUB_N started" ;; esac ;;
+    *" %auth"*) echo "Remote Control disconnected — run /login to restore Remote Control" ;;
+    *" =${TMUX_STUB_BUSY:-none}:"*) date +%N ;;   # a screen that changes between two captures: a turn running
+    *) echo "shift $TMUX_STUB_N started" ;; esac ;;
 esac
 STUB
   printf '#!/bin/bash\nexit 0\n' > "$work/shift/bin/claude"; chmod +x "$work/shift/bin/tmux" "$work/shift/bin/claude"
@@ -1248,7 +1254,9 @@ STUB
   check "successor: the start from inside the ended shift's session exits 0" $rc 0
   grep -q '^kill-session -t =sr-shift-6$' "$tl" && ok "successor: an older ended session is closed" || bad "older session not closed: $(cat "$tl")"
   grep -q '^kill-session -t =sr-shift-7$' "$tl" && bad "successor: the script closed the session it runs in" || ok "successor: the session running the script is left alone"
-  printf '%s' "$out" | grep -q "shift 7's own session is starting this one" && ok "successor: says it is the own session" || bad "no note on the own session: $out"
+  printf '%s' "$out" | grep -q "7 is this script's own session" && ok "successor: says it is the own session" || bad "no note on the own session: $out"
+  grep -q '^set-option -t sr-shift-8 @agent_team_project sr$' "$tl" && grep -q '^set-option -t sr-shift-8 @agent_team_shift 8$' "$tl" && ok "successor: the new session carries the project and shift as tmux options, set by bare name (0.4.62; review 88: tmux refuses =name there)" || bad "options not set: $(grep set-option "$tl")"
+  printf '%s' "$out" | grep -q "could not set the tmux options" && bad "the option set was refused: $out" || ok "successor: setting the options is not refused (the stub refuses =name, as tmux 3.4 does)"
   grep -q '^new-session -d -s sr-shift-8 -c .* env .*-u CLAUDECODE .*claude --remote-control sr shift 8 ' "$tl" && ok "successor: the new claude starts with the nesting marker cleared" || bad "new-session line: $(grep new-session "$tl")"
   grep -q '^new-session .* -u CLAUDE_CODE_ENTRYPOINT .* -u CLAUDE_TEST_LEAK .*claude ' "$tl" && ok "successor: a session's CLAUDE variable the login shell does not set is cleared" || bad "a CLAUDE variable was not cleared: $(grep new-session "$tl")"
   grep -q '^new-session .* -u CLAUDE_OWNER_CONF \| -u CLAUDE_CODE_USE_BEDROCK ' "$tl" && bad "successor: the owner's configuration from the login shell was cleared: $(grep new-session "$tl")" || ok "successor: both pieces of the owner's configuration set by the login shell survive"
@@ -1257,7 +1265,7 @@ STUB
   grep -q '^new-session .* -u CLAUDE_SERVER_LEAK .*claude ' "$tl" && ok "successor: the tmux server's own CLAUDE variables are cleared too" || bad "the server's variable was not cleared: $(grep new-session "$tl")"
   grep -q '^new-session .* -u CLAUDE_GONE \| -u CLAUDE_INVAL \| -u TERM ' "$tl" && bad "a removed, embedded or unrelated server variable was taken as a name: $(grep new-session "$tl")" || ok "successor: only real names from the server's environment are cleared"
   grep -q '^new-session .*claude --remote-control sr shift 8 --model opus --permission-mode auto /agent-team:shift chained$' "$tl" && ok "successor: the new shift is told it is chained" || bad "first message: $(grep new-session "$tl")"
-  grep -q "^run-shell -b sleep 600; tmux kill-session -t '=sr-shift-7'$" "$tl" && ok "successor: the ended session is scheduled to close after the start" || bad "no close scheduled: $(cat "$tl")"
+  grep -q "^run-shell -b sleep 600; if \[ -z .*list-clients -t '=sr-shift-7'.*capture-pane -p -t '=sr-shift-7:'.*tmux kill-session -t '=sr-shift-7'; fi$" "$tl" && ok "successor: the ended session is scheduled to close after the start" || bad "no close scheduled: $(cat "$tl")"
   printf '%s' "$out" | grep -q "the ended session sr-shift-7 closes in 10 min" && ok "successor: says when the ended session closes" || bad "no close note: $out"
   printf '%s' "$out" | grep -q 'started "sr shift 8"' && ok "successor: reports the start" || bad "no start report: $out"
   pv=$(jq -r .version "$here/.claude-plugin/plugin.json")
@@ -1274,10 +1282,10 @@ STUB
   out=$(cd "$work/shift/sr" && HOME="$work/shift/home" PATH="$work/shift/bin:$PATH" SHELL="$work/shift/bin/fakeshell" TMUX_STUB_LOG="$tl" TMUX_STUB_ALIVE="$ta" TMUX_STUB_CUR="$tc" TMUX_STUB_N=8 CLAUDECODE=1 TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0 bash "$here/scripts/shift-start.sh" --not-chained --close-ended --close-after 3 . 2>&1); rc=$?
   check "--not-chained from the own session: exits 0" $rc 0
   grep -q '^new-session .*/agent-team:shift$' "$tl" && ok "--not-chained: the successor is not told it is chained" || bad "first message: $(grep new-session "$tl")"
-  grep -q "^run-shell -b sleep 180; tmux kill-session -t '=sr-shift-7'$" "$tl" && ok "--close-after 3: the close is scheduled after 180 s" || bad "close line: $(grep run-shell "$tl")"
+  grep -q "^run-shell -b sleep 180; if .*kill-session -t '=sr-shift-7'; fi$" "$tl" && ok "--close-after 3: the close is scheduled after 180 s" || bad "close line: $(grep run-shell "$tl")"
   : > "$tl"; printf 'sr-shift-7\n' > "$ta"
   out=$(SS_ARGS="--close-after 2" start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0); rc=$?
-  grep -q "^run-shell -b sleep 120; tmux kill-session -t '=sr-shift-7'$" "$tl" && ok "--close-after alone implies --close-ended (a 0.4.18 habit keeps working)" || bad "--close-after without --close-ended closed nothing: $(cat "$tl")"
+  grep -q "^run-shell -b sleep 120; if .*kill-session -t '=sr-shift-7'; fi$" "$tl" && ok "--close-after sets the delay of the own session's close (closing is the default since 0.4.62)" || bad "--close-after alone scheduled nothing: $(cat "$tl")"
   : > "$tl"; printf 'sr-shift-7\n' > "$ta"
   out=$(start env -u TMUX -u CLAUDECODE); rc=$?
   check "from a terminal: the start exits 0" $rc 0
@@ -1287,38 +1295,84 @@ STUB
   grep -q '^kill-session -t =sr-shift-7$' "$tl" && ok "from a terminal: the ended previous session is closed" || bad "previous session not closed: $(cat "$tl")"
   grep -q '^new-session .*/agent-team:shift$' "$tl" && ok "from a terminal: the new shift is not chained" || bad "first message: $(grep new-session "$tl")"
   grep -q '^run-shell' "$tl" && bad "from a terminal: a close was scheduled" || ok "from a terminal: no close scheduled"
-  # The default: nothing closes an ended shift's session (the owner prefers ended chats to stay in the app's active list).
+  # The default since 0.4.62: only the newest session per project stays open. After the new shift reports, the project's
+  # older ended sessions are closed and the own one scheduled; --keep-ended lists them and closes none (CLAUDE.md's
+  # `Shift sessions: keep`). Eighteen ended sessions, 7.9 GB, had piled up on a 16 GB machine in a month (2026-12-28).
   : > "$tl"; printf 'sr-shift-7\nsr-shift-6\n' > "$ta"; echo sr-shift-7 > "$tc"
   out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0); rc=$?
-  check "default (no --close-ended), successor start: exits 0" $rc 0
-  grep -q '^kill-session' "$tl" && bad "default: an ended session was closed: $(cat "$tl")" || ok "default: no ended session is closed at a successor start"
-  grep -q '^run-shell' "$tl" && bad "default: a close of the own session was scheduled" || ok "default: the own session is not scheduled to close"
-  printf '%s' "$out" | grep -q "it stays open until you archive it in the app" && ok "default: says the own session stays open" || bad "default: no note on the own session: $out"
-  printf '%s' "$out" | grep -q "ended shifts' sessions still open .*sr-shift-6" && ok "default: the leftover is listed with how to end it" || bad "default: leftover not listed: $out"
-  # A session the owner archived in the app (its pane says Remote Control disconnected) is closed by default; the other stays.
+  check "default (no flag), successor start: exits 0" $rc 0
+  grep -q '^kill-session -t =sr-shift-6$' "$tl" && ok "default: the older ended session is closed after the start" || bad "default: the older session was not closed: $(cat "$tl")"
+  grep -q "^run-shell -b sleep 600; if \[ -z .*list-clients -t '=sr-shift-7'.*capture-pane -p -t '=sr-shift-7:'.*tmux kill-session -t '=sr-shift-7'; fi$" "$tl" && ok "default: the own session is scheduled to close" || bad "default: no close scheduled: $(cat "$tl")"
+  grep -q "^run-shell -b .*; sleep 1; b=.*capture-pane.*; \[ \"\$a\" = \"\$b\" \] && tmux kill-session" "$tl" && ok "default: the scheduled command kills only when two captures a second apart are the same" || bad "the scheduled command lacks the still-screen guard: $(grep run-shell "$tl")"
+  awk '/^capture-pane/ {seen=1} /^kill-session/ && !seen {bad=1} END {exit bad}' "$tl" && ok "default: nothing is closed before the new shift has reported its start" || bad "default: a close ran before the start was seen: $(cat "$tl")"
+  printf '%s' "$out" | grep -q "closed the ended session sr-shift-6" && ok "default: says which session it closed" || bad "default: no close note: $out"
+  : > "$tl"; printf 'sr-shift-7\nsr-shift-6\n' > "$ta"; echo sr-shift-7 > "$tc"
+  out=$(SS_ARGS=--keep-ended start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0); rc=$?
+  check "--keep-ended, successor start: exits 0" $rc 0
+  grep -q '^kill-session\|^run-shell' "$tl" && bad "--keep-ended: a session was closed or scheduled: $(cat "$tl")" || ok "--keep-ended: no ended session is closed or scheduled"
+  printf '%s' "$out" | grep -q "ended sessions left open (--keep-ended): sr-shift-6 sr-shift-7" && ok "--keep-ended: lists the open ended sessions, the own one included" || bad "--keep-ended: not listed: $out"
+  # A session whose pane shows a Remote Control disconnect (the archive reason, or a login needed) is an ended session like
+  # any other now: the owner's rule keeps only the newest, and an archived one's claude ran on with its memory.
   : > "$tl"; printf 'sr-shift-7\nsr-shift-6\nsr-shift-5\n' > "$ta"; echo sr-shift-7 > "$tc"
-  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0 TMUX_STUB_DISC=sr-shift-6); rc=$?
-  check "default, an archived session among the open ones: exits 0" $rc 0
-  grep -q '^kill-session -t =sr-shift-6$' "$tl" && ok "default: the session the owner archived in the app is closed" || bad "archived session not closed: $(cat "$tl")"
-  grep -q '^kill-session -t =sr-shift-5$\|^kill-session -t =sr-shift-7$' "$tl" && bad "default: a session the owner did not archive was closed: $(cat "$tl")" || ok "default: sessions the owner did not archive stay open"
-  printf '%s' "$out" | grep -q "closed the tmux session of shift 6: ended, and its Remote Control was ended or archived from the app" && ok "default: says why the archived one was closed (the pane text wrapped at a word)" || bad "no note on the archived close: $out"
-  printf '%s' "$out" | grep -q "still open in the app .*sr-shift-5" && ok "default: the open one is still listed" || bad "open one not listed: $out"
-  # The own session already archived by the owner while the shift finished: said so, not closed, and still chained.
-  : > "$tl"; printf 'sr-shift-7\n' > "$ta"; echo sr-shift-7 > "$tc"
-  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0 TMUX_STUB_DISC=sr-shift-7); rc=$?
-  printf '%s' "$out" | grep -q "it is already archived in the app, so the next start closes it" && ok "default: an own session already archived says so" || bad "own archived session: $out"
-  grep -q '^kill-session\|^run-shell' "$tl" && bad "default: the own archived session was closed or scheduled: $(cat "$tl")" || ok "default: the own archived session is neither closed nor scheduled"
-  # A disconnect for another reason (a login needed) is not an archive: the chat is still active in the app, the session stays.
-  : > "$tl"; printf 'sr-shift-7\nsr-shift-5\n' > "$ta"
-  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0 TMUX_STUB_AUTH=sr-shift-5); rc=$?
-  grep -q '^kill-session' "$tl" && bad "default: a session disconnected for a login was closed as archived: $(cat "$tl")" || ok "default: a disconnect that is not an archive keeps the session open"
-  printf '%s' "$out" | grep -q "still open in the app .*sr-shift-5" && ok "default: the login-disconnected session is listed as open" || bad "not listed: $out"
-  grep -q '^new-session .*/agent-team:shift chained$' "$tl" && ok "default: the successor is still told it is chained" || bad "default: first message: $(grep new-session "$tl")"
+  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0 TMUX_STUB_DISC=sr-shift-6 TMUX_STUB_AUTH=sr-shift-5); rc=$?
+  grep -q '^kill-session -t =sr-shift-6$' "$tl" && grep -q '^kill-session -t =sr-shift-5$' "$tl" && ok "default: disconnected sessions (archived, or a login needed) are closed like any other ended one" || bad "disconnected sessions kept: $(cat "$tl")"
+  # Kept, each with its reason: a client attached (the owner is looking); a process other than claude and its MCP servers
+  # still running in a pane. Closeable: a pane whose only descendants are the session's claude or an MCP server.
+  bash -c 'sleep 300; true' & busy_pid=$!   # `; true` keeps bash as the parent (a lone command would be exec'd)
+  bash -c '(exec -a mcp-server-fake sleep 300); true' & mcp_pid=$!
+  bash -c '(exec -a claude sleep 300); true' & claude_pid=$!
+  sleep 1; [ -n "$(ps -axo pid=,ppid= | awk -v P=$busy_pid '$2 == P')" ] && [ -n "$(ps -axo pid=,ppid= | awk -v P=$mcp_pid '$2 == P')" ] && [ -n "$(ps -axo pid=,ppid= | awk -v P=$claude_pid '$2 == P')" ] || bad "the process fixtures have no children: $(ps -o pid=,ppid=,command= -p $busy_pid,$mcp_pid,$claude_pid)"
+  : > "$tl"; printf 'sr-shift-7\nsr-shift-6\nsr-shift-5\nsr-shift-4\nsr-shift-3\n' > "$ta"; echo sr-shift-7 > "$tc"
+  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0 TMUX_STUB_ATTACHED=sr-shift-6 TMUX_STUB_PANEPID_sr_shift_5=$busy_pid TMUX_STUB_PANEPID_sr_shift_4=$mcp_pid TMUX_STUB_PANEPID_sr_shift_3=$claude_pid); rc=$?
+  check "default with kept sessions: exits 0" $rc 0
+  grep -q '^kill-session -t =sr-shift-6$' "$tl" && bad "an attached session was closed" || ok "default: a session with a client attached is kept"
+  printf '%s' "$out" | grep -q "kept the ended session sr-shift-6: a client is attached (client0" && ok "default: says the attached session is kept, and by whom" || bad "no attached note: $out"
+  grep -q '^kill-session -t =sr-shift-5$' "$tl" && bad "a session with a running process was closed" || ok "default: a session with a process still running in its pane is kept"
+  printf '%s' "$out" | grep -q "kept the ended session sr-shift-5: a process still runs in it: sleep 300" && ok "default: says the running process is why" || bad "no process note: $out"
+  grep -q '^kill-session -t =sr-shift-4$' "$tl" && ok "default: a session whose only other process is an MCP server is closed" || bad "MCP-only session kept: $(cat "$tl") $out"
+  grep -q '^kill-session -t =sr-shift-3$' "$tl" && ok "default: a session whose only other process is its claude is closed" || bad "claude-only session kept: $(cat "$tl") $out"
+  # A changing screen (a turn running, a thinking claude with no child process), a child whose name merely contains "mcp", and a
+  # session numbered at or above this start (the state file went backward) are kept too (review 88).
+  bash -c '(exec -a xcodebuild-mcpkit-scheme sleep 300); true' & mcpkit_pid=$!
+  sleep 1; [ -n "$(ps -axo pid=,ppid= | awk -v P=$mcpkit_pid '$2 == P')" ] || bad "the mcpkit fixture has no child"
+  : > "$tl"; printf 'sr-shift-7\nsr-shift-6\nsr-shift-5\nsr-shift-9\nsr-shift-12\n' > "$ta"; echo sr-shift-7 > "$tc"
+  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0 TMUX_STUB_BUSY=sr-shift-6 TMUX_STUB_PANEPID_sr_shift_5=$mcpkit_pid); rc=$?
+  grep -q '^kill-session -t =sr-shift-6$' "$tl" && bad "a session with a changing screen was closed" || ok "default: a session whose screen changes within a second is kept"
+  printf '%s' "$out" | grep -q "kept the ended session sr-shift-6: its screen is changing (a turn may be running)" && ok "default: says the changing screen is why" || bad "no screen note: $out"
+  grep -q '^kill-session -t =sr-shift-5$' "$tl" && bad "a child merely containing mcp in its name was taken for an MCP server" || ok "default: a child whose name only contains mcp keeps the session"
+  grep -q '^kill-session -t =sr-shift-9$\|^kill-session -t =sr-shift-12$' "$tl" && bad "a session numbered at or above this start was closed: $(grep kill-session "$tl")" || ok "default: sessions numbered at or above this start are kept (the state file may have gone backward)"
+  printf '%s' "$out" | grep -q "kept the ended session sr-shift-12: its shift number 12 is not below this start's 8" && ok "default: says why the higher-numbered session is kept" || bad "no number note: $out"
+  for fp in $mcpkit_pid; do kill $(ps -axo pid=,ppid= | awk -v P=$fp '$2 == P {print $1}') $fp 2>/dev/null; done; wait $mcpkit_pid 2>/dev/null
+  for fp in $busy_pid $mcp_pid $claude_pid; do kill $(ps -axo pid=,ppid= | awk -v P=$fp '$2 == P {print $1}') $fp 2>/dev/null; done; wait $busy_pid $mcp_pid $claude_pid 2>/dev/null
+  # The reopen hint: the Claude Code session id from the project's transcript folder when a file carries the shift's start line.
+  enc=$(cd "$work/shift/sr" && pwd -P | tr -c 'A-Za-z0-9\n' '-'); mkdir -p "$work/shift/home/.claude/projects/$enc"; echo '{"x":"sr shift 6 started"}' > "$work/shift/home/.claude/projects/$enc/older000.jsonl"; sleep 1; echo '{"x":"sr shift 6 started"}' > "$work/shift/home/.claude/projects/$enc/abc123.jsonl"   # two files carry the line: the newer one is the session's own (a later shift may quote it)
+  : > "$tl"; printf 'sr-shift-7\nsr-shift-6\n' > "$ta"; echo sr-shift-7 > "$tc"
+  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0); rc=$?
+  printf '%s' "$out" | grep -q 'to reopen it, in .* inside tmux: claude --resume abc123 --remote-control "sr shift 6" --model opus --permission-mode auto' && ok "default: a closed session's reopen command names its session id" || bad "reopen hint: $out"
+  printf '%s' "$out" | grep -q 'claude --resume <its session id, a file name in ~/.claude/projects/' && ok "default: a session without a transcript match gets the folder to look in" || bad "no folder hint for the own session: $out"
+  rm -rf "$work/shift/home/.claude"
+  # Twelve ended shifts and a setup session: all but the new one and the own one (scheduled) are closed, however far back.
+  : > "$tl"; { echo sr-setup; for i in 7 6 5 4 3 2 1 0 -1 -2 -3; do [ "$i" -ge 1 ] && echo "sr-shift-$i"; done; } > "$ta"; printf 'sr-shift-%s\n' 9 10 11 12 13 >> "$ta"; echo sr-shift-7 > "$tc"
+  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0); rc=$?
+  check "a pile of ended sessions: exits 0" $rc 0
+  [ "$(grep -c '^kill-session' "$tl")" = 7 ] && grep -q '^kill-session -t =sr-setup$' "$tl" && grep -q '^kill-session -t =sr-shift-1$' "$tl" && ! grep -q '^kill-session -t =sr-shift-13$' "$tl" && ! grep -q '^kill-session -t =sr-shift-7$' "$tl" && ! grep -q '^kill-session -t =sr-shift-8$' "$tl" && ok "a pile: the setup session and shifts 1 to 6 closed, the own one scheduled, the new one and the higher-numbered ones kept" || bad "pile: $(grep -c '^kill-session' "$tl") closed: $(grep kill-session "$tl" | tr '\n' ' ')"
+  # A session of the project under another name is found through the option a start sets at creation; another project's is not.
+  : > "$tl"; printf 'sr-shift-7\nrenamed-one\nother-shift-3\n' > "$ta"; echo sr-shift-7 > "$tc"
+  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0 TMUX_STUB_OPT_renamed_one=sr TMUX_STUB_OPT_other_shift_3=other); rc=$?
+  grep -q '^kill-session -t =renamed-one$' "$tl" && ! grep -q '^kill-session -t =other-shift-3$' "$tl" && ok "default: a session carrying the project's tmux option is found under any name; another project's session is left alone" || bad "option discovery: $(grep kill-session "$tl")"
+  : > "$tl"; printf 'sr-shift-7\nrenamed-one\n' > "$ta"; echo sr-shift-7 > "$tc"
+  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0 TMUX_STUB_OPT_renamed_one=sr TMUX_STUB_SHIFT_renamed_one=8); rc=$?
+  grep -q '^kill-session -t =renamed-one$' "$tl" && bad "a session whose shift option equals this start's number was closed" || ok "default: a session numbered exactly this start's, known only through its shift option, is kept"
+  printf '%s' "$out" | grep -q "kept the ended session renamed-one: its shift number 8 is not below this start's 8" && ok "default: the shift option supplies the number for the reason" || bad "no number from the option: $out"
+  : > "$tl"; printf 'sr-shift-7\nnotes sr\nsr-shift-3 copy\n' > "$ta"; echo sr-shift-7 > "$tc"
+  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0); rc=$?
+  grep -q '^kill-session -t =notes\|^kill-session -t =sr-shift-3\|^kill-session -t =copy' "$tl" && bad "a foreign session name with a space was split and acted on: $(grep kill-session "$tl")" || ok "default: a foreign session whose name holds a space is neither split nor touched (review 88)"
+  grep -q '^kill-session -t =sr-shift-7$\|^kill-session -t =sr-shift-8$' "$tl" && bad "the own or the new session was closed beside foreign names: $(grep kill-session "$tl")" || true
+  printf '%s' "$out" | grep -q 'started "sr shift 8"' && ok "the start with foreign names listed went through" || bad "the start with foreign names did not go through: $out"
   : > "$tl"; printf 'sr-shift-7\n' > "$ta"
   out=$(SS_ARGS= start env -u TMUX -u CLAUDECODE); rc=$?
   check "default, from a terminal: exits 0" $rc 0
-  grep -q '^kill-session' "$tl" && bad "default, from a terminal: the ended previous session was closed" || ok "default, from a terminal: the ended previous session stays open"
-  printf '%s' "$out" | grep -q "still open .*sr-shift-7" && ok "default, from a terminal: the open session is listed" || bad "default, from a terminal: not listed: $out"
+  grep -q '^kill-session -t =sr-shift-7$' "$tl" && ok "default, from a terminal: the ended previous session is closed after the start" || bad "default, from a terminal: not closed: $(cat "$tl")"
   # TMUX set without TMUX_PANE (a tmux run-shell job): display-message would name the most recently created session, here
   # the leftover; the script must not take that as its own session, so the leftover is closed and the start is not chained.
   : > "$tl"; printf 'sr-shift-7\n' > "$ta"; echo sr-shift-7 > "$tc"
@@ -1352,7 +1406,8 @@ STUB
   out=$(start env -u TMUX TMUX_STUB_PANEPID=$$); rc=$?
   check "successor without TMUX in the environment: exits 0" $rc 0
   grep -q '^kill-session -t =sr-shift-7$' "$tl" && bad "the own session was closed when TMUX was not passed on" || ok "the own session is recognised by its pane's shell without TMUX"
-  printf '%s' "$out" | grep -q "shift 7's own session is starting this one" && ok "successor without TMUX: says the own session stays" || bad "no note: $out"
+  grep -q "^run-shell -b sleep 600; if \[ -z .*list-clients -t '=sr-shift-7'.*capture-pane -p -t '=sr-shift-7:'.*tmux kill-session -t '=sr-shift-7'; fi$" "$tl" && ok "the own session is scheduled to close although this script runs inside it (review 88: only clients count for the own one)" || bad "the own session, an ancestor of the script, was not scheduled: $(cat "$tl") $out"
+  printf '%s' "$out" | grep -q "7 is this script's own session" && ok "successor without TMUX: recognises the own session" || bad "no note: $out"
   ( cd "$work/shift/sr" && printf 'Shift: 7 started 2026-11-06\n' > .agent-team/state.md && git add -A && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m s7b && git push -q origin main 2>/dev/null )
   : > "$tl"; printf 'sr-shift-7\n' > "$ta"
   out=$(start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0); rc=$?

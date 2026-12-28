@@ -1,20 +1,22 @@
 #!/bin/bash
 # Start a named, remote-controllable engineering shift on this Mac from any shell or session:
-#   shift-start.sh <repo-folder> [--model opus] [--mode auto] [--close-ended [--close-after 10]] [--not-chained]
+#   shift-start.sh <repo-folder> [--model opus] [--mode auto] [--keep-ended | --close-after 10] [--not-chained]
 #   shift-start.sh <repo-folder> --leftovers     list processes left in the folder, start nothing
 #   shift-start.sh <repo-folder> --began N       exit 0 if the state file shows shift N started or ended, or a later shift; else 1 (2 on a bad call)
 # Names it "<Project> shift <N>" (N from the state file's Shift: line, plus one), starts an
 # interactive claude session with Remote Control inside a detached tmux session, and sends
 # "/agent-team:shift" as its first message. The session then shows up in the Claude app.
 # An ending shift starts its successor with the same command (the shift skill), once its state file is
-# merged; the session's Claude Code state is cleared from the new claude's environment. Ended shifts'
-# sessions stay open until the owner archives them in the app (the next start then closes them: archiving
-# alone leaves the process running) unless --close-ended: then all are closed at the start, and the
-# ending shift's own session --close-after minutes after the new shift reports. It can wait
+# merged; the session's Claude Code state is cleared from the new claude's environment. Only the newest
+# session of a project stays open (the owner's rule, 2026-12-28): once the new shift has reported its start,
+# the project's other ended sessions are closed, the one this script runs in --close-after minutes later,
+# each unless something says it is in use (a client attached, the screen changing, a process other than
+# claude and its MCP servers running in it, a shift number not below the new one): then it is kept and the
+# reason said. --keep-ended lists them and closes none. It can wait
 # up to ten minutes for the shift to report, so from a Claude session run it in the background or with a
 # long tool timeout; the tmux session survives the script either way. Needs tmux (brew install tmux).
 set -eu
-dir=""; model="opus"; mode="auto"; leftovers_only=""; began_n=""; close_after=10; not_chained=""; close_ended=""
+dir=""; model="opus"; mode="auto"; leftovers_only=""; began_n=""; close_after=10; not_chained=""; keep_ended=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --leftovers) leftovers_only=1; shift ;;   # only print the leftover listing for the folder and exit
@@ -22,13 +24,14 @@ while [ $# -gt 0 ]; do
     --model) model="${2:-}"; [ -n "$model" ] || { echo "--model needs a value" >&2; exit 2; }; shift 2 ;;
     --mode) mode="${2:-}"; [ -n "$mode" ] || { echo "--mode needs a value" >&2; exit 2; }; shift 2 ;;
     --not-chained) not_chained=1; shift ;;   # the owner asked the ended session for this start: it counts as a person's start
-    --close-ended) close_ended=1; shift ;;   # close ended shifts' sessions: leftovers now, the own one --close-after minutes after the start (the app archives them)
-    --close-after) close_after="${2:-}"; case "$close_after" in ''|*[!0-9]*) echo "--close-after needs minutes" >&2; exit 2 ;; esac; close_after=$((10#$close_after)); close_ended=1; shift 2 ;;   # minutes until the ended session closes; implies --close-ended
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --close-ended) shift ;;   # the default since 0.4.62; accepted so an older CLAUDE.md or habit keeps working
+    --keep-ended) keep_ended=1; shift ;;   # list the project's ended sessions and close none (CLAUDE.md's `Shift sessions: keep`)
+    --close-after) close_after="${2:-}"; case "$close_after" in ''|*[!0-9]*) echo "--close-after needs minutes" >&2; exit 2 ;; esac; close_after=$((10#$close_after)); shift 2 ;;   # minutes after the new shift reports until the ended session that started it closes
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) dir="$1"; shift ;;
   esac
 done
-[ -n "$dir" ] || { echo "usage: shift-start.sh <repo-folder> [--model opus] [--mode auto] [--close-ended [--close-after 10]] [--not-chained] [--leftovers] [--began N]" >&2; exit 2; }
+[ -n "$dir" ] || { echo "usage: shift-start.sh <repo-folder> [--model opus] [--mode auto] [--keep-ended | --close-after 10] [--not-chained] [--leftovers] [--began N]" >&2; exit 2; }
 [ -d "$dir" ] || { echo "shift-start.sh: no such folder: $dir" >&2; exit 2; }
 dir=$(cd "$dir" && pwd -P)
 # The working directory of a process: lsof on macOS, /proc elsewhere; empty when unknown.
@@ -40,8 +43,7 @@ cwd_of() { { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1
 # is its cwd, not on its command line; a watcher of another project is another shift's, not a leftover).
 # Excluded narrowly, by the command's own name, not by substring: a session's shell carries "claude"
 # in its argv (the shell-snapshot path), and that is exactly what a leftover looks like. An ended shift's
-# session stays open by default, so a watcher that shift left running is listed here, which is the point;
-# with --close-ended the session is closed first and its watcher dies with it.
+# session that is kept (--keep-ended, or a reason) keeps its watcher, which is listed here; a closed one's dies with it.
 list_leftovers() {
   local d="$1" left watchers pid cwd line keep=""
   # Named on the command line: the folder itself, or a path inside it; not a sibling whose name merely
@@ -149,10 +151,12 @@ if [ "$trusted" = "False" ]; then
 fi
 tmux_name=$(printf '%s' "$title" | tr -c 'A-Za-z0-9\n' '-')
 if tmux has-session -t "=$tmux_name" 2>/dev/null; then echo "a tmux session named $tmux_name already exists" >&2; exit 1; fi
-# The project's earlier tmux sessions (ten shifts back): while the state file shows the previous shift started,
-# any alive one may host it and the start is refused (below); once it shows ended, they are ended shifts'
-# sessions, listed and left open by default, or closed with --close-ended (the one this script runs in, an
-# ending shift starting its successor, on a timer after the successor reports).
+# The project's tmux sessions: every one tmux lists whose name is "<project>-shift-<N>" or "<project>-setup", or that
+# carries the option @agent_team_project this script sets at creation (0.4.62), however far back. The search once went
+# ten shifts back and only closed by opt-in or when the owner had archived a session in the app, and cleanup ran only
+# when the same project started again: eighteen ended sessions were open on one machine after a month, 350 to 520 MB
+# each with compressed memory, 7.9 GB in all, and each had used hours of CPU (2026-12-28). The owner's rule since
+# then: only the newest session per project stays open.
 # The current session by name only when the pane is known: without TMUX_PANE, display-message answers for the
 # most recently created session, which would be the wrong one (the ancestry check below needs neither).
 cur=""; [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] && cur=$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null || true)
@@ -169,18 +173,28 @@ own_session() {  # $1 = tmux session name
   done
   return 1
 }
+project_tmux=$(printf '%s' "$project" | tr -c 'A-Za-z0-9\n' '-')
+project_sessions() {   # the project's sessions tmux has, one per line; the new one is not among them yet
+  local s o   # the option comes with the listing (set-option and show-option take a bare name as target, not `=name`: tmux 3.4)
+  # The option first and a separator that is not whitespace (read strips leading blanks, and an unset option is empty):
+  # the value never holds '|' (it is made of [A-Za-z0-9-] below), a foreign name may hold anything.
+  tmux list-sessions -F '#{@agent_team_project}|#S' 2>/dev/null | while IFS='|' read -r o s; do
+    if printf '%s' "$s" | grep -Eqx "${project_tmux}-(shift-[0-9]+|setup)"; then echo "$s"
+    elif [ "$o" = "$project_tmux" ]; then echo "$s"; fi
+  done
+}
+session_shift() {   # $1 = session name: its shift number from the name, else from its option, else empty (a setup session)
+  local k; k=${1##*-}
+  case "$k" in ''|*[!0-9]*) k=$(tmux show-option -qv -t "$1" @agent_team_shift 2>/dev/null || true); case "$k" in ''|*[!0-9]*) k="" ;; esac ;; esac
+  printf '%s' "$k"
+}
 prev=$(( n - 1 ))
 prev_ended=$(printf '%s\n' "$state" | grep -c "^Shift: *$prev ended" || true)
 # While the state file shows the previous shift started and not ended, nothing is closed and nothing starts if
 # any session of this project is alive: the running shift may live in a session named for an older one (a
 # session that opened the next shift inside itself, as the first project's shift 11 did in shift 10's session). With no
 # session alive, the previous shift died without ending, the normal failure, and the start goes ahead.
-alive=""; k=$prev
-while [ "$k" -gt 0 ] && [ "$k" -gt $(( prev - 10 )) ]; do
-  k_name=$(printf '%s shift %s' "$project" "$k" | tr -c 'A-Za-z0-9\n' '-')
-  tmux has-session -t "=$k_name" 2>/dev/null && alive="$alive $k_name"
-  k=$(( k - 1 ))
-done
+alive=$(project_sessions | tr '\n' ' '); alive="${alive% }"; [ -n "$alive" ] && alive=" $alive"
 if [ "$prev" -gt 0 ] && [ "${prev_ended:-0}" -eq 0 ] && [ -n "$alive" ]; then
   for k_name in $alive; do
     if [ "$k_name" = "$cur" ] || own_session "$k_name"; then
@@ -189,46 +203,63 @@ if [ "$prev" -gt 0 ] && [ "${prev_ended:-0}" -eq 0 ] && [ -n "$alive" ]; then
   done
   echo "shift $prev is still running (the state file on origin/main shows it started, not ended) and these tmux sessions are alive:$alive; end it first with 'end the shift' there (tmux attach -t <name>), or, if a session is a leftover of an ended shift, tmux kill-session -t <name>" >&2; exit 1
 fi
-# Ended shifts' sessions: the owner prefers them open in the app (an ended chat stays in the active list; a killed one
-# is archived, readable), at the cost of an idle claude each, so closing is opt-in (--close-ended). One kind is
-# closed by default: a session the owner has archived in the app. Archiving disconnects Remote Control and leaves
-# the local claude running, unreachable, with its memory (seen on the Mac: the disconnect line on the pane with
-# the reason that the session was ended or archived elsewhere, the process alive); the owner has already decided
-# about that chat. The reason is matched, not the disconnect alone: the same line ends with other reasons (a
-# login needed, a transport that gave up) where the chat is still active in the app and the owner wants it
-# kept. Every pane of the session is read, since the owner may have opened a second window. The line is longer
-# than a detached session's 80 columns, so tmux's wraps are joined (-J) and any wrap the TUI itself made, a
-# newline and indentation inside the phrase, is folded to single spaces before the match (on the Mac it is the
-# TUI's wrap, two lines with a two-space indent). The pane holds only its visible lines, since the TUI redraws in
-# place: the match holds because an archived session goes idle with the line on screen, and anything that makes
-# it print more afterwards (someone attaching and typing) can push the line off, in which case the session is
-# listed as open instead of closed, never the other way round.
-archived_session() {
-  local pane
-  for pane in $(tmux list-panes -s -t "=$1" -F '#{pane_id}' 2>/dev/null); do
-    tmux capture-pane -p -J -S - -t "$pane" 2>/dev/null | tr -s '[:space:]' ' ' | grep -q 'ended or archived from another device or app' && return 0
-  done
-  return 1
-}
-open_ended=""
+ended_sessions=""
 for k_name in $alive; do
-  k=${k_name##*-}
-  if [ "$k_name" = "$cur" ] || own_session "$k_name"; then
-    own="$k_name"
-    if [ -n "$close_ended" ]; then echo "shift $k's own session is starting this one; it closes $close_after min after the new shift reports its start"
-    elif archived_session "$k_name"; then echo "shift $k's own session is starting this one; it is already archived in the app, so the next start closes it"
-    else echo "shift $k's own session is starting this one; it stays open until you archive it in the app (the start after that closes it)"; fi
-  elif [ -z "$close_ended" ] && archived_session "$k_name"; then
-    tmux kill-session -t "=$k_name" && echo "closed the tmux session of shift $k: ended, and its Remote Control was ended or archived from the app (its claude was running on, unreachable)"
-  elif [ -z "$close_ended" ]; then
-    open_ended="$open_ended $k_name"
-  elif [ "$k" = "$prev" ]; then
-    tmux kill-session -t "=$k_name" && echo "closed the tmux session of shift $k, which had ended"
-  else
-    tmux kill-session -t "=$k_name" && echo "closed the tmux session of the earlier shift $k"
-  fi
+  if [ "$k_name" = "$cur" ] || own_session "$k_name"; then own="$k_name"; else ended_sessions="$ended_sessions $k_name"; fi
 done
-[ -z "$open_ended" ] || echo "ended shifts' sessions still open in the app (archive them there and the next start closes them, or tmux kill-session -t '=<name>' now; --close-ended would close them all):$open_ended"
+[ -z "$own" ] || echo "${own##*-} is this script's own session (the ended shift starting this one)"
+# Whether an ended session can be closed without loss, or why not: its shift number is not below this start's (the
+# state file went backward, so that session may run a shift); a client is attached to it (the owner is looking); its
+# screen changes within a second (a turn may be running: claude redraws while it works, and a thinking claude has no
+# child process to show for it); or a process other than claude itself and its MCP servers still runs in a pane (a
+# builder's command, a wait). The state file says nothing about shifts before the previous one, so an older shift's
+# session counts as ended by the later shifts; the previous shift's was checked above. The limit: a turn that
+# prints nothing for a second and runs nothing is not seen; a Remote Control chat from the app shows no tmux client.
+# For the script's own session only the clients count: the script itself runs in it and prints into it. Empty output
+# means closeable.
+keep_reason() {   # $1 = session name, $2 = "own" for the session this script runs in
+  local clients pids p d cmd kids q pstab k shot1 shot2
+  k=$(session_shift "$1"); [ -z "$k" ] || [ "$k" -lt "$n" ] || { echo "its shift number $k is not below this start's $n (the state file went backward?)"; return 0; }
+  clients=$(tmux list-clients -t "=$1" -F '#{client_name}' 2>/dev/null | tr '\n' ' ')
+  [ -z "$(printf '%s' "$clients" | tr -d ' ')" ] || { echo "a client is attached ($clients)"; return 0; }
+  [ "${2:-}" = own ] && return 0
+  shot1=$(tmux capture-pane -p -t "=$1:" 2>/dev/null || true); sleep 1; shot2=$(tmux capture-pane -p -t "=$1:" 2>/dev/null || true)
+  [ "$shot1" = "$shot2" ] || { echo "its screen is changing (a turn may be running)"; return 0; }
+  pids=$(tmux list-panes -s -t "=$1" -F '#{pane_pid}' 2>/dev/null | tr '\n' ' ')
+  pstab=$(mktemp "${TMPDIR:-/tmp}/shift-start-ps.XXXXXX") || return 0
+  ps -axo pid=,ppid=,command= > "$pstab" 2>/dev/null || true
+  for p in $pids; do
+    q="$p"
+    while [ -n "$q" ]; do
+      d=${q%% *}; q=${q#"$d"}; q=${q# }
+      kids=$(awk -v P="$d" '$2 == P {print $1}' "$pstab" | tr '\n' ' ')
+      for k in $kids; do
+        cmd=$(awk -v P="$k" '$1 == P {$1=""; $2=""; sub(/^ +/, ""); print; exit}' "$pstab")
+        case "$cmd" in claude\ *|claude|*/claude\ *|*/claude) ;;   # the session's claude itself
+          *) printf '%s' "$cmd" | grep -Eqi '(^|[^a-z0-9])mcp([^a-z0-9]|$)|modelcontextprotocol' || { echo "a process still runs in it: ${cmd:0:60}"; rm -f "$pstab"; return 0; } ;;
+        esac
+        q="$q $k"
+      done
+    done
+  done
+  rm -f "$pstab"; return 0
+}
+# How to reopen a closed session: its Claude Code session id, from the transcript folder of the project's path,
+# the file that carries the shift's start line (best effort; the folder is named when no file matches).
+reopen_hint() {   # $1 = session name
+  local enc k title f id matches
+  enc=$(printf '%s' "$(cd "$dir" && pwd -P)" | tr -c 'A-Za-z0-9\n' '-')
+  k=$(session_shift "$1"); if [ -n "$k" ]; then title="$project shift $k"; else title="$project ${1##*-}"; fi
+  f=""; if [ -n "$k" ]; then   # the newest file carrying the line: an older transcript may quote it. No xargs: BSD's lacks -r and
+    # GNU's runs ls once on empty input, listing the current directory. The paths split safely: the folder name and the
+    # file names are alphanumeric by construction, and $HOME is the owner's.
+    # shellcheck disable=SC2046
+    matches=$(grep -l -m1 -- "$title started" "$HOME/.claude/projects/$enc/"*.jsonl 2>/dev/null || true)
+    [ -z "$matches" ] || f=$(ls -t $matches 2>/dev/null | head -1)
+  fi
+  id=""; [ -n "$f" ] && id=$(basename "$f" .jsonl)
+  echo "  to reopen it, in $dir inside tmux: claude --resume ${id:-<its session id, a file name in ~/.claude/projects/$enc/>} --remote-control \"$title\" --model $model --permission-mode $mode"
+}
 list_leftovers "$dir"
 # Started from inside a Claude Code session (an ending shift starting its successor), the environment carries
 # that session's state (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CLAUDE_PID, the session id and messaging socket, …),
@@ -264,6 +295,9 @@ first_message="/agent-team:shift"; [ -n "$own" ] && [ -z "$not_chained" ] && fir
 # shellcheck disable=SC2086
 tmux new-session -d -s "$tmux_name" -c "$dir" \
   env $unset_args claude --remote-control "$title" --model "$model" --permission-mode "$mode" "$first_message"
+# How later starts find the session whatever its name (bare name as the target: tmux 3.4 refuses `=name` for options).
+tmux set-option -t "$tmux_name" @agent_team_project "$project_tmux" && tmux set-option -t "$tmux_name" @agent_team_shift "$n" \
+  || echo "note: could not set the tmux options that mark the session as this project's shift $n; later starts find it by its name" >&2
 # A live tmux session is not a started shift: wait for the skill's first line on screen. The skill
 # pulls main first, so a slow or degraded GitHub delays that line by minutes; wait up to ten.
 began=""; waited=0; limit=600; t0=$(date +%s); stamp=$(mktemp "${TMPDIR:-/tmp}/shift-start-stamp.XXXXXX")
@@ -284,13 +318,32 @@ if [ -n "$began" ]; then
   [ -n "$pv" ] || pv=$("$(dirname "$0")/agentlock" version 2>/dev/null) || pv=""
   echo "started \"$title\" after ${waited} s in tmux session $tmux_name (model $model, mode $mode, plugin ${pv:-unknown}); it appears in the Claude app under that name"
   echo "to watch it here: tmux attach -t $tmux_name   (detach with Ctrl-b d)"
-  # With --close-ended, the ended session that started this one is closed once the successor is known to run (an
-  # idle claude keeps some 370 MB and a Remote Control connection, the Mac's measurement; the owner prefers the
-  # open chat and pays that by default). The close runs in the tmux server, detached from this script, after a
-  # delay that leaves room for the ending session's last report.
-  if [ -n "$own" ] && [ -n "$close_ended" ]; then
-    tmux run-shell -b "sleep $(( close_after * 60 )); tmux kill-session -t '=$own'" 2>/dev/null \
-      && echo "the ended session $own closes in $close_after min (tmux run-shell, detached from this script)"
+  # Only the newest session per project stays open (an idle claude keeps 350 to 520 MB with compressed memory and a
+  # Remote Control connection, and uses CPU; eighteen of them once filled a 16 GB machine): now that the new shift
+  # runs, the project's other ended sessions are closed, each with how to reopen it, unless a client is attached or a
+  # process still runs in it. The session this script runs in closes after a delay that leaves room for the ending
+  # shift's last report, in the tmux server, detached from this script. --keep-ended lists them and closes none.
+  if [ -n "$keep_ended" ]; then
+    [ -z "$ended_sessions$own" ] || echo "ended sessions left open (--keep-ended):$ended_sessions${own:+ $own}; tmux kill-session -t '=<name>' closes one"
+  else
+    for k_name in $ended_sessions; do
+      reason=$(keep_reason "$k_name")
+      if [ -n "$reason" ]; then echo "kept the ended session $k_name: $reason"
+      elif tmux kill-session -t "=$k_name"; then echo "closed the ended session $k_name (the newest session of a project is the one kept)"; reopen_hint "$k_name"
+      else echo "could not close the ended session $k_name" >&2; fi
+    done
+    if [ -n "$own" ]; then
+      reason=$(keep_reason "$own" own)
+      if [ -n "$reason" ]; then echo "kept this script's own session $own: $reason"
+      else
+        # At fire time the checks run again: the owner may have opened the ended chat meanwhile (a client attached, or
+        # the screen changing within a second); then the session stays, and the next start of the project looks again.
+        later="sleep $(( close_after * 60 )); if [ -z \"\$(tmux list-clients -t '=$own' 2>/dev/null)\" ]; then a=\$(tmux capture-pane -p -t '=$own:' 2>/dev/null); sleep 1; b=\$(tmux capture-pane -p -t '=$own:' 2>/dev/null); [ \"\$a\" = \"\$b\" ] && tmux kill-session -t '=$own'; fi"
+        if tmux run-shell -b "$later" 2>/dev/null; then
+          echo "the ended session $own closes in $close_after min unless someone is in it by then (tmux run-shell, detached from this script)"; reopen_hint "$own"
+        fi
+      fi
+    fi
   fi
 elif tmux has-session -t "=$tmux_name" 2>/dev/null; then
   echo "the session is up but the state file does not show shift $n started after $((limit / 60)) min: look with  tmux attach -t $tmux_name  (it may be waiting on a trust or permission prompt, the slash command may not have been taken as the first message (then type /agent-team:shift there), or the first housekeeping merge is slow: check again with  shift-start.sh --began $n \"$dir\")" >&2
