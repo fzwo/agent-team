@@ -18,6 +18,7 @@ The tier changes who reviews and how deep. It never changes whether fixes are re
 - Not the author's reasoning, not the author's test claims, not the whole repo. The reviewer can read more if it decides to; the brief must not hand it everything.
 - Its brief is `agent-team:reviewer`. Its job is to break the change: wrong behaviour, missed cases, races, state that leaks, tests that cannot fail, and whether the change fits `ARCHITECTURE.md`.
 - It must report evidence for each finding (file, line, the input and the wrong result), and for a clean round, what it checked.
+- For each bug it finds, it searches for the same mistake elsewhere (the places in its evidence file, their count in the report) and says whether the next person could make it again without noticing; if so, it names the guard (`reference/architecture.md`, "From findings to prevention") as a note, not as a demand on this PR: a guard is new structure, never a fix round's change. The engineering agent files it as an `idea` issue.
 
 ## Re-review rounds
 

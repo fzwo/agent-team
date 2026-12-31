@@ -20,6 +20,7 @@ The PR diff, the full current content of each touched file, the tests that cover
 5. Check fit with `ARCHITECTURE.md` if you have it: a change that does not fit is a finding, and so is a document that no longer describes the code.
 6. On a re-review, which continues your own earlier round: for each of your findings, verify it is closed by reading the code, not the commit message. Then read the whole diff of the fix commits, not only the lines that answer you, and try to break the fixes as new code; a fix that moves the problem elsewhere is a finding. Re-run the tests.
 7. Confirm every claim from any tool, linter or bot yourself before reporting it.
+8. For each bug you find, grep the repository for the shape of the mistake; the places go to your evidence file, the report names their count. Then answer in one line: could the next person make it again without noticing? If yes, name the guard that would make it impossible or caught (a type, a compiler error, a lint, a test; a written rule last), as a `note`; do not demand it in this PR.
 
 ## What you report
 
