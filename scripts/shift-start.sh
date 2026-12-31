@@ -34,8 +34,14 @@ done
 [ -n "$dir" ] || { echo "usage: shift-start.sh <repo-folder> [--model opus] [--mode auto] [--keep-ended | --close-after 10] [--not-chained] [--leftovers] [--began N]" >&2; exit 2; }
 [ -d "$dir" ] || { echo "shift-start.sh: no such folder: $dir" >&2; exit 2; }
 dir=$(cd "$dir" && pwd -P)
-# The working directory of a process: lsof on macOS, /proc elsewhere; empty when unknown.
-cwd_of() { { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; } || true; [ -e "/proc/$1/cwd" ] && readlink "/proc/$1/cwd" 2>/dev/null || true; }
+# The working directory of a process: lsof on macOS, /proc elsewhere; empty when unknown. lsof lives in /usr/sbin on
+# macOS, which a shell's PATH may lack (a Mac session's did, 2026-12-31, and --leftovers then missed every watcher).
+# AGENT_TEAM_LSOF names the binary, or "none" for a machine without one (the suite uses it: hiding lsof from PATH is not
+# enough once /usr/sbin is tried).
+case "${AGENT_TEAM_LSOF:-}" in none) lsof_bin="" ;; ?*) lsof_bin="$AGENT_TEAM_LSOF" ;;
+  *) lsof_bin=$(command -v lsof 2>/dev/null || true); [ -n "$lsof_bin" ] || { [ -x /usr/sbin/lsof ] && lsof_bin=/usr/sbin/lsof; } || true ;; esac
+[ -z "$lsof_bin" ] || { [ -f "$lsof_bin" ] && [ -x "$lsof_bin" ]; } || { echo "shift-start.sh: AGENT_TEAM_LSOF names $lsof_bin, which is not an absolute path to an executable file; working as if there were no lsof" >&2; lsof_bin=""; }
+cwd_of() { { [ -n "$lsof_bin" ] && "$lsof_bin" -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; } || true; [ -e "/proc/$1/cwd" ] && readlink "/proc/$1/cwd" 2>/dev/null || true; }
 # Processes an earlier session left behind in this folder (a wait loop that never ended, a watcher
 # started with `&`) outlive it; the new session is not allowed to stop another session's processes,
 # the owner is. Listed only; nothing is killed here. Candidates: anything that names the folder on its
@@ -236,13 +242,41 @@ keep_reason() {   # $1 = session name, $2 = "own" for the session this script ru
       for k in $kids; do
         cmd=$(awk -v P="$k" '$1 == P {$1=""; $2=""; sub(/^ +/, ""); print; exit}' "$pstab")
         case "$cmd" in claude\ *|claude|*/claude\ *|*/claude) ;;   # the session's claude itself
-          *) printf '%s' "$cmd" | grep -Eqi '(^|[^a-z0-9])mcp([^a-z0-9]|$)|modelcontextprotocol' || { echo "a process still runs in it: ${cmd:0:60}"; rm -f "$pstab"; return 0; } ;;
+          *) session_helper "$cmd" || { echo "a process still runs in it: ${cmd:0:60}"; rm -f "$pstab"; return 0; } ;;
         esac
         q="$q $k"
       done
     done
   done
   rm -f "$pstab"; return 0
+}
+# The session's own helpers, which are not work in progress: MCP servers and git's file monitor. An MCP server is known
+# by the name of its executable or script, not by its arguments or by the folders it sits in: in the command line up to
+# its first option, the last path component of the first or second word (the executable, and an interpreter's script or
+# the second half of a path with one space) holds "mcp" in any case (the Mac's ended sessions each had `/Applications/Hopper Disassembler.app/Contents/MacOS/
+# HopperMCPServer`, a path with a space and no arguments, which a word-boundary match on "mcp" missed and so kept every
+# session, 2026-12-31), or one of those two words holds the protocol's package scope, `@modelcontextprotocol/`. A build whose
+# arguments mention a folder named mcp-something, a copy out of one, or a script that lives in one is work and keeps its
+# session (the owner's concern on a broader match, 2026-12-31). Claude Code's `sh -c exec 3<&0; …` wrapper is looked
+# through; `git fsmonitor--daemon run` is matched wherever it stands. A server started as `npm exec -y
+# @modelcontextprotocol/…` or `python3 -m mcp_x` has its name after an option and is not recognised: the session is
+# kept, the fail-safe side.
+session_helper() {   # $1 = a command line; exit 0 when it is a helper
+  local c="$1" head w n
+  case "$c" in *fsmonitor--daemon*) return 0 ;; esac
+  c=${c#/bin/sh -c }; c=${c#sh -c }; c=${c#exec 3<&0; }
+  head=${c%% -*}
+  # The first two words of the head, split on blanks only: globbing is off for the loop, since a command line can hold
+  # `*` and an expansion against the current directory would judge its files instead (bash 3.2 has no `local -`).
+  # The protocol's package scope, `@modelcontextprotocol/`, is tested on the same two words and in that exact shape: in
+  # an argument (`git clone …/modelcontextprotocol/python-sdk`) or a file's name (`less modelcontextprotocol-notes.md`)
+  # it is work (review 90, round 4, and the table test's first run).
+  set -f
+  # shellcheck disable=SC2086
+  n=0; for w in $head; do n=$((n + 1)); [ "$n" -le 2 ] || break
+    case "$w" in *@[Mm]odel[Cc]ontext[Pp]rotocol/*) set +f; return 0 ;; esac
+    case "${w##*/}" in *[Mm][Cc][Pp]*) set +f; return 0 ;; esac; done
+  set +f; return 1
 }
 # How to reopen a closed session: its Claude Code session id, from the transcript folder of the project's path,
 # the file that carries the shift's start line (best effort; the folder is named when no file matches).

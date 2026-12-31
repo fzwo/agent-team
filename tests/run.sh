@@ -1123,7 +1123,7 @@ fi
 if run install; then echo "install"
   # install-mac.sh against a stub claude, a fake HOME with a versioned plugin cache, and a link dir of its own.
   im="$work/im"; mkdir -p "$im/bin" "$im/home"
-  printf '#!/bin/bash\ncase "$*" in --version) echo "stub 0.0" ;; "plugin install"*) echo "already installed"; exit 1 ;; *) echo "stub: $*" ;; esac\n' > "$im/bin/claude"; chmod +x "$im/bin/claude"
+  printf '#!/bin/bash\ncase "$*" in --version) echo "stub 0.0" ;; "plugin install"*) echo "already installed"; exit "${CLAUDE_STUB_INSTALL_RC:-0}" ;; "plugin update"*) echo "stub: $*"; exit "${CLAUDE_STUB_UPDATE_RC:-0}" ;; *) echo "stub: $*" ;; esac\n' > "$im/bin/claude"; chmod +x "$im/bin/claude"   # Claude Code 2.1.358 says "already installed" and exits 0 (2026-12-31); older versions exited 1
   cache="$im/home/.claude/plugins/cache/fzwo/agent-team"
   for v in 0.3.15 0.4.0 0.4.1-beta 0.10.0; do
     mkdir -p "$cache/$v/scripts" "$cache/$v/hooks"; cp "$here/hooks/guard.conf.example" "$cache/$v/hooks/"
@@ -1133,6 +1133,9 @@ if run install; then echo "install"
   mkdir -p "$im/home/.agentlock/sim:x" "$im/home/.agentlock/ui" "$im/home/.agentlock/locks/ui" "$im/home/.agentlock/noinfo"
   echo owner=old > "$im/home/.agentlock/sim:x/info"; echo owner=old > "$im/home/.agentlock/ui/info"
   out=$(HOME="$im/home" PATH="$im/bin:$PATH" bash "$here/scripts/install-mac.sh" --bin-dir "$im/link" 2>&1); check "install-mac.sh with an installed plugin: exit 0" $? 0
+  printf '%s' "$out" | grep -q "stub: plugin update agent-team@" && ok "an installed plugin is updated although install exited 0 saying 'already installed' (the Mac stayed on 0.4.59 without an error, 2026-12-31)" || bad "no update ran after 'already installed' with exit 0: $out"
+  out2=$(HOME="$im/home" PATH="$im/bin:$PATH" CLAUDE_STUB_INSTALL_RC=1 bash "$here/scripts/install-mac.sh" --bin-dir "$im/link" 2>&1); printf '%s' "$out2" | grep -q "stub: plugin update agent-team@" && ok "an installed plugin is updated when install exits 1 saying 'already installed' (older Claude Code)" || bad "no update ran after 'already installed' with exit 1: $out2"
+  out3=$(HOME="$im/home" PATH="$im/bin:$PATH" CLAUDE_STUB_UPDATE_RC=1 bash "$here/scripts/install-mac.sh" --bin-dir "$im/link" 2>&1); printf '%s' "$out3" | grep -q "plugin update failed; see above" && ok "a failing plugin update is reported, not shown as installed (review 90)" || bad "a failing update was silent: $out3"
   check "the linked wrapper runs the newest installed copy, by number" "$(HOME="$im/home" "$im/link/agentlock" whoami)" "stub-agentlock 0.10.0 whoami"
   [ -f "$im/home/.agentlock/guard.conf" ] && ok "guard.conf written from the example" || bad "guard.conf not written"
   [ -f "$im/home/.agentlock/locks/sim:x/info" ] && [ ! -e "$im/home/.agentlock/sim:x" ] && ok "pre-0.4.0 lock moved into locks/ (without a guard.conf too)" || bad "pre-0.4.0 lock not moved"
@@ -1334,15 +1337,68 @@ STUB
   # A changing screen (a turn running, a thinking claude with no child process), a child whose name merely contains "mcp", and a
   # session numbered at or above this start (the state file went backward) are kept too (review 88).
   bash -c '(exec -a xcodebuild-mcpkit-scheme sleep 300); true' & mcpkit_pid=$!
-  sleep 1; [ -n "$(ps -axo pid=,ppid= | awk -v P=$mcpkit_pid '$2 == P')" ] || bad "the mcpkit fixture has no child"
-  : > "$tl"; printf 'sr-shift-7\nsr-shift-6\nsr-shift-5\nsr-shift-9\nsr-shift-12\n' > "$ta"; echo sr-shift-7 > "$tc"
-  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0 TMUX_STUB_BUSY=sr-shift-6 TMUX_STUB_PANEPID_sr_shift_5=$mcpkit_pid); rc=$?
+  bash -c '(exec -a "/Applications/Hopper Disassembler.app/Contents/MacOS/HopperMCPServer" sleep 300); true' & hopper_pid=$!
+  bash -c '(exec -a "/bin/sh -c exec 3<&0; git fsmonitor--daemon run" sleep 300); true' & fsmon_pid=$!
+  bash -c '(exec -a "xcodebuild -project /x/mcp-tools/App.xcodeproj build" sleep 300); true' & xcb_pid=$!
+  bash -c '(exec -a "python3 build.py --out mcp/" sleep 300); true' & py_pid=$!
+  bash -c '(exec -a "node /x/node_modules/@modelcontextprotocol/server-fs/dist/index.js /y" sleep 300); true' & node_pid=$!
+  bash -c '(exec -a "cp /x/mcp-tools/a /y" sleep 300); true' & cp_pid=$!
+  bash -c '(exec -a "python3 /x/mcp-tools/build.py" sleep 300); true' & pyin_pid=$!
+  bash -c '(exec -a "cat *.log" sleep 300); true' & glob_pid=$!   # a command line with a glob: judged as text, not expanded against the script's cwd, where mcp-trap.log waits
+  bash -c '(exec -a "/bin/sh -c exec 3<&0; /opt/some-mcp-server --stdio" sleep 300); true' & wrap_pid=$!   # Claude Code's wrapper around a server
+  bash -c '(exec -a "git clone https://github.com/x/mcp-foo /y" sleep 300); true' & clone_pid=$!
+  sleep 1; for fp in $mcpkit_pid $hopper_pid $fsmon_pid $xcb_pid $py_pid $node_pid $cp_pid $pyin_pid $glob_pid $wrap_pid $clone_pid; do [ -n "$(ps -axo pid=,ppid= | awk -v P=$fp '$2 == P')" ] || bad "a process fixture has no child ($fp)"; done
+  : > "$tl"; printf 'sr-shift-7\nsr-shift-6\nsr-shift-5\nsr-shift-9\nsr-shift-12\nsr-shift-4\nsr-shift-3\nsr-shift-2\nsr-shift-1\nsr-setup\nsr-shift-0\nhelper-one\nhelper-two\nhelper-three\nhelper-four\n' > "$ta"; echo sr-shift-7 > "$tc"; : > "$work/shift/sr/mcp-trap.log"
+  out=$(SS_ARGS= start env TMUX=/tmp/tmux-1/default,1,0 TMUX_PANE=%0 TMUX_STUB_BUSY=sr-shift-6 TMUX_STUB_PANEPID_sr_shift_5=$mcpkit_pid TMUX_STUB_PANEPID_sr_shift_4=$hopper_pid TMUX_STUB_PANEPID_sr_shift_3=$fsmon_pid TMUX_STUB_PANEPID_sr_shift_2=$xcb_pid TMUX_STUB_PANEPID_sr_shift_1=$py_pid TMUX_STUB_PANEPID_sr_setup=$node_pid TMUX_STUB_PANEPID_sr_shift_0=$cp_pid TMUX_STUB_PANEPID_helper_one=$pyin_pid TMUX_STUB_OPT_helper_one=sr TMUX_STUB_PANEPID_helper_two=$glob_pid TMUX_STUB_OPT_helper_two=sr TMUX_STUB_PANEPID_helper_three=$wrap_pid TMUX_STUB_OPT_helper_three=sr TMUX_STUB_PANEPID_helper_four=$clone_pid TMUX_STUB_OPT_helper_four=sr); rc=$?
+  grep -q '^kill-session -t =helper-three$' "$tl" && ok "default: a server under Claude Code's sh -c wrapper is seen through the wrapper" || bad "the wrapped server kept the session: $out"
+  grep -q '^kill-session -t =helper-four$' "$tl" && bad "a clone of a repository named mcp-foo was taken for an MCP server (an argument's base name)" || ok "default: only the first two words' names count, so a clone of an mcp-named repository keeps its session (review 90)"
+  grep -q '^kill-session -t =helper-two$' "$tl" && bad "a command line holding a glob was expanded against the current directory and matched a file there" || ok "default: a glob in a command line is judged as text, not expanded (set -f around the word loop)"; rm -f "$work/shift/sr/mcp-trap.log"
+  grep -q '^kill-session -t =sr-shift-0$' "$tl" && bad "a copy out of an mcp-tools folder, a command without options, was taken for an MCP server" || ok "default: a command without options whose path argument names an mcp-… folder keeps its session"
+  grep -q '^kill-session -t =helper-one$' "$tl" && bad "a script living in an mcp-tools folder was taken for an MCP server" || ok "default: an interpreter's script that lives in an mcp-… folder keeps its session (the name, not the folder)"
+  grep -q '^kill-session -t =sr-shift-2$' "$tl" && bad "a build in a folder named mcp-tools was taken for an MCP server and its session closed" || ok "default: a build whose arguments name an mcp-… folder keeps its session (the owner's concern, 2026-12-31)"
+  printf '%s' "$out" | grep -q "kept the ended session sr-shift-2: a process still runs in it: xcodebuild -project /x/mcp-tools" && ok "default: the build is named as the reason" || bad "no build note: $out"
+  grep -q '^kill-session -t =sr-shift-1$' "$tl" && bad "a script with an mcp/ output folder among its arguments was taken for an MCP server" || ok "default: a script whose arguments mention mcp/ keeps its session"
+  grep -q '^kill-session -t =sr-setup$' "$tl" && ok "default: a node MCP server known by its script path (@modelcontextprotocol) does not keep the session" || bad "the node MCP server kept the session: $out"
+  grep -q '^kill-session -t =sr-shift-4$' "$tl" && ok "default: a child like the Mac's HopperMCPServer (mcp inside a word, a path with a space) does not keep the session (2026-12-31)" || bad "HopperMCPServer kept the session: $out"
+  grep -q '^kill-session -t =sr-shift-3$' "$tl" && ok "default: git's fsmonitor daemon under its sh -c wrapper does not keep the session" || bad "the fsmonitor wrapper kept the session: $out"
   grep -q '^kill-session -t =sr-shift-6$' "$tl" && bad "a session with a changing screen was closed" || ok "default: a session whose screen changes within a second is kept"
   printf '%s' "$out" | grep -q "kept the ended session sr-shift-6: its screen is changing (a turn may be running)" && ok "default: says the changing screen is why" || bad "no screen note: $out"
-  grep -q '^kill-session -t =sr-shift-5$' "$tl" && bad "a child merely containing mcp in its name was taken for an MCP server" || ok "default: a child whose name only contains mcp keeps the session"
+  grep -q '^kill-session -t =sr-shift-5$' "$tl" && ok "default: an executable whose own name contains mcp is taken for an MCP server (the name decides, not the arguments)" || bad "an executable named …mcp… kept the session, so the Mac's MCP servers would too: $out"
   grep -q '^kill-session -t =sr-shift-9$\|^kill-session -t =sr-shift-12$' "$tl" && bad "a session numbered at or above this start was closed: $(grep kill-session "$tl")" || ok "default: sessions numbered at or above this start are kept (the state file may have gone backward)"
   printf '%s' "$out" | grep -q "kept the ended session sr-shift-12: its shift number 12 is not below this start's 8" && ok "default: says why the higher-numbered session is kept" || bad "no number note: $out"
-  for fp in $mcpkit_pid; do kill $(ps -axo pid=,ppid= | awk -v P=$fp '$2 == P {print $1}') $fp 2>/dev/null; done; wait $mcpkit_pid 2>/dev/null
+  # The table: every command line a helper rule must keep (work) and every one it must recognise (helper), run straight
+  # through session_helper. A rule that judges arguments is caught here when written (the shape recurred in rounds 88 and
+  # 90; the fourth round's reviewer asked for this guard). Add a line for each new shape.
+  eval "$(sed -n '/^session_helper() {/,/^}/p' "$here/scripts/shift-start.sh")"
+  helper_work='xcodebuild -project /x/mcp-tools/App.xcodeproj build
+python3 build.py --out mcp/
+cp /x/mcp-tools/a /y
+python3 /x/mcp-tools/build.py
+cat *.log
+git clone https://github.com/x/mcp-foo /y
+git clone https://github.com/modelcontextprotocol/python-sdk
+npm install @modelcontextprotocol/sdk
+less modelcontextprotocol-notes.md
+git push origin feat-mcp-tools
+cp /x/a /y/mcp-tools
+tar czf out.tgz *
+swift build -c release
+/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -scheme App
+-bash
+sleep 300'
+  helper_helpers='/Applications/Hopper Disassembler.app/Contents/MacOS/HopperMCPServer
+/bin/sh -c exec 3<&0; /opt/some-mcp-server --stdio
+/bin/sh -c exec 3<&0; git -C /x fsmonitor--daemon run
+node /x/node_modules/@modelcontextprotocol/server-fs/dist/index.js /y
+/usr/local/bin/xcodebuild-mcp --stdio
+node /x/mcp-kit/dist/mcpkit.js
+python3 /x/servers/mcp_server.py --port 7'
+  tbl_bad=""
+  while IFS= read -r line; do [ -n "$line" ] || continue; session_helper "$line" && tbl_bad="$tbl_bad [work taken for a helper: $line]"; done <<< "$helper_work"
+  while IFS= read -r line; do [ -n "$line" ] || continue; session_helper "$line" || tbl_bad="$tbl_bad [helper not recognised: $line]"; done <<< "$helper_helpers"
+  [ -z "$tbl_bad" ] && ok "session_helper table: $(printf '%s\n' "$helper_work" | wc -l | tr -d ' ') work lines kept, $(printf '%s\n' "$helper_helpers" | wc -l | tr -d ' ') helpers recognised (review 90, round 4)" || bad "session_helper table:$tbl_bad"
+  unset -f session_helper
+  for fp in $mcpkit_pid $hopper_pid $fsmon_pid $xcb_pid $py_pid $node_pid $cp_pid $pyin_pid $glob_pid $wrap_pid $clone_pid; do kill $(ps -axo pid=,ppid= | awk -v P=$fp '$2 == P {print $1}') $fp 2>/dev/null; done; wait $mcpkit_pid 2>/dev/null
   for fp in $busy_pid $mcp_pid $claude_pid; do kill $(ps -axo pid=,ppid= | awk -v P=$fp '$2 == P {print $1}') $fp 2>/dev/null; done; wait $busy_pid $mcp_pid $claude_pid 2>/dev/null
   # The reopen hint: the Claude Code session id from the project's transcript folder when a file carries the shift's start line.
   enc=$(cd "$work/shift/sr" && pwd -P | tr -c 'A-Za-z0-9\n' '-'); mkdir -p "$work/shift/home/.claude/projects/$enc"; echo '{"x":"sr shift 6 started"}' > "$work/shift/home/.claude/projects/$enc/older000.jsonl"; sleep 1; echo '{"x":"sr shift 6 started"}' > "$work/shift/home/.claude/projects/$enc/abc123.jsonl"   # two files carry the line: the newer one is the session's own (a later shift may quote it)
@@ -1435,7 +1491,7 @@ fi
 if run sweep; then echo "sweep"
   # tmp-sweep.sh: only the four debris classes, only old, only with --delete; the rest of the directory is untouched.
   sw="$work/sweep/T"; mkdir -p "$sw"
-  plant() { ( cd "$sw" && for n in aaaaaa bbbbbb cccccc dddddd; do mkdir -p TemporaryDirectory.$n; : > TemporaryDirectory.$n/.keep-directory; done
+  plant() { ( cd "$sw" || { echo "plant: no $sw" >&2; exit 1; }; for n in aaaaaa bbbbbb cccccc dddddd; do mkdir -p TemporaryDirectory.$n; : > TemporaryDirectory.$n/.keep-directory; done
     echo x > TemporaryDirectory.cccccc/extra; mkdir -p ibtoold-4194301/IB ibtoold-4194302/IB ibtoold-4194303 "ibtoold-$$/IB" keepme
     mkfifo ibtoold-4194301/IB/a.HostToRemote ibtoold-4194301/IB/a.RemoteToHost "ibtoold-$$/IB/b.HostToRemote"   # a finished tool's channels; a live pid's channels
     mkfifo ibtoold-4194302/IB/c.HostToRemote; echo y > ibtoold-4194302/IB/notes   # a regular file beside the pipes: not the shape
@@ -1479,7 +1535,8 @@ if run sweep; then echo "sweep"
   printf '%s' "$out" | grep -q "^  of them debris-shaped but younger than 24 h: 2 (recent builds; a later sweep takes them, not buildup)" && ok "sweep: the debris-shaped folders younger than the age are counted on their own line, a young folder with content not among them (0.4.56)" || bad "young count: $out"
   printf '%s' "$out" | grep -q "TemporaryDirectory.\* folders: 11; debris .*: 3; would remove: 3" && ok "sweep: counts the lone-marker and the empty folders older than a day, not the new ones, the one with extra content, the one whose marker has content, the one with a newline-named entry, the unlistable one or the one whose marker is a symlink (0.4.54)" || bad "TemporaryDirectory count: $out"
   printf '%s' "$out" | grep -q "ibtoold-\* folders: 9; debris .*: 2; would remove: 2" && ok "sweep: counts the dead tools' old pipe folders and the empty one, not the live pid's, the new one, the ones with a file, a dotfile or a symlink" || bad "ibtoold count: $out"
-  if command -v lsof >/dev/null 2>&1; then
+  has_lsof() { [ "${AGENT_TEAM_LSOF:-}" != none ] && { [ -n "${AGENT_TEAM_LSOF:-}" ] || command -v lsof >/dev/null 2>&1 || [ -x /usr/sbin/lsof ]; }; }   # as the scripts resolve it (a Mac's PATH may lack /usr/sbin)
+  if has_lsof; then
     printf '%s' "$out" | grep -q "lock files: 8; debris .*: 5; would remove: 5" && ok "sweep: counts the old zero-length path-named lock files, the /private/tmp shape included (0.4.58), not the full one, the new ones, the symlink or other names" || bad "lock count: $out"
     # A held lock whose name lsof escapes (a tab): the script cannot match it, so the whole class stays and the report says so.
     ( exec 3<"$sw/$(printf '_Users_tab\tx.lock')"; sleep 20 ) & tholder=$!; sleep 0.5
@@ -1497,13 +1554,13 @@ if run sweep; then echo "sweep"
   [ $rc = 0 ] && ok "sweep: --delete exits 0" || bad "sweep: --delete exited $rc: $out"
   left=$(ls -A "$sw" | sort | tr '\n' ' ')
   sorted_words() { printf '%s\n' $1 | sort | tr '\n' ' '; }   # the expected list is compared as a set: the suite's pid sorts anywhere
-  if command -v lsof >/dev/null 2>&1; then left_want="TemporaryDirectory.cccccc TemporaryDirectory.dddddd TemporaryDirectory.eeeeee TemporaryDirectory.gggggg TemporaryDirectory.hhhhhh TemporaryDirectory.iiiiii TemporaryDirectory.jjjjjj TemporaryDirectory.kkkkkk _tmp_new_pkg_.build.lock _Users_held_x.lock _Users_new_x.lock _private_var_folders_full.lock ibtoold-$$ ibtoold-4194302 ibtoold-4194304 ibtoold-4194305 ibtoold-4194306 ibtoold-4194307 ibtoold-4194308 ibtoold-4194309 TemporaryDirectory.linkdr _Users_link_x.lock targets keepme other.lock _var_tmp_x.lock instruments_new.ktrace instruments_link.ktrace other.ktrace "; else left_want="TemporaryDirectory.cccccc TemporaryDirectory.dddddd TemporaryDirectory.eeeeee TemporaryDirectory.gggggg TemporaryDirectory.hhhhhh TemporaryDirectory.iiiiii TemporaryDirectory.jjjjjj TemporaryDirectory.kkkkkk _tmp_new_pkg_.build.lock _Users_held_x.lock _Users_me_x.lock _private_tmp_claude-501_scratch_pkg_.build.lock _Users_new_x.lock _private_var_folders_full.lock _private_var_folders_zz_T_proj-ios-build-abc_dd_SourcePackages_x.lock ibtoold-$$ ibtoold-4194302 ibtoold-4194304 ibtoold-4194305 ibtoold-4194306 ibtoold-4194307 ibtoold-4194308 ibtoold-4194309 TemporaryDirectory.linkdr _Users_link_x.lock targets keepme other.lock _var_tmp_x.lock instruments_new.ktrace instruments_link.ktrace other.ktrace "; fi
+  if has_lsof; then left_want="TemporaryDirectory.cccccc TemporaryDirectory.dddddd TemporaryDirectory.eeeeee TemporaryDirectory.gggggg TemporaryDirectory.hhhhhh TemporaryDirectory.iiiiii TemporaryDirectory.jjjjjj TemporaryDirectory.kkkkkk _tmp_new_pkg_.build.lock _Users_held_x.lock _Users_new_x.lock _private_var_folders_full.lock ibtoold-$$ ibtoold-4194302 ibtoold-4194304 ibtoold-4194305 ibtoold-4194306 ibtoold-4194307 ibtoold-4194308 ibtoold-4194309 TemporaryDirectory.linkdr _Users_link_x.lock targets keepme other.lock _var_tmp_x.lock instruments_new.ktrace instruments_link.ktrace other.ktrace "; else left_want="TemporaryDirectory.cccccc TemporaryDirectory.dddddd TemporaryDirectory.eeeeee TemporaryDirectory.gggggg TemporaryDirectory.hhhhhh TemporaryDirectory.iiiiii TemporaryDirectory.jjjjjj TemporaryDirectory.kkkkkk _tmp_new_pkg_.build.lock _Users_held_x.lock _Users_me_x.lock _private_tmp_claude-501_scratch_pkg_.build.lock _Users_new_x.lock _private_var_folders_full.lock _private_var_folders_zz_T_proj-ios-build-abc_dd_SourcePackages_x.lock ibtoold-$$ ibtoold-4194302 ibtoold-4194304 ibtoold-4194305 ibtoold-4194306 ibtoold-4194307 ibtoold-4194308 ibtoold-4194309 TemporaryDirectory.linkdr _Users_link_x.lock targets keepme other.lock _var_tmp_x.lock instruments_new.ktrace instruments_link.ktrace other.ktrace "; fi
   left_want=$(sorted_words "$left_want")
   [ "$left" = "$left_want" ] && ok "sweep: --delete removes exactly the debris and leaves the rest (the held lock, the new items and the marker with content stay)" || bad "sweep left '$left', wanted '$left_want'"
   [ ! -d "$sw/TemporaryDirectory.ffffff" ] && [ -d "$sw/TemporaryDirectory.gggggg" ] && ok "sweep: an empty SwiftPM folder older than a day goes, a new empty one stays (0.4.54)" || bad "empty folders: $(ls -Ad "$sw"/TemporaryDirectory.* 2>/dev/null | tr '\n' ' ')"
   chmod 0700 "$sw/TemporaryDirectory.iiiiii"; [ -s "$sw/TemporaryDirectory.iiiiii/.keep-directory" ] && [ -f "$sw/TemporaryDirectory.iiiiii/secret" ] && ok "sweep: a folder this user cannot list keeps its marker and content (review 77: a failed listing is not emptiness)" || bad "unlistable folder touched: $(ls -A "$sw/TemporaryDirectory.iiiiii")"
   [ -L "$sw/TemporaryDirectory.jjjjjj/.keep-directory" ] && [ -f "$sw/targets/emptyfile" ] && ok "sweep: a marker that is a symlink is not the shape; it and its target stay" || bad "symlink marker touched"
-  if command -v lsof >/dev/null 2>&1; then [ ! -f "$sw/_private_tmp_claude-501_scratch_pkg_.build.lock" ] && [ -f "$sw/_tmp_new_pkg_.build.lock" ] && [ -f "$sw/_var_tmp_x.lock" ] && ok "sweep: an old scratch-package lock under /private/tmp goes, a new /tmp one and an old lock of another path shape stay (0.4.58)" || bad "private_tmp lock: $(ls -A "$sw" | grep -F _tmp_ | tr '\n' ' ')"; fi
+  if has_lsof; then [ ! -f "$sw/_private_tmp_claude-501_scratch_pkg_.build.lock" ] && [ -f "$sw/_tmp_new_pkg_.build.lock" ] && [ -f "$sw/_var_tmp_x.lock" ] && ok "sweep: an old scratch-package lock under /private/tmp goes, a new /tmp one and an old lock of another path shape stay (0.4.58)" || bad "private_tmp lock: $(ls -A "$sw" | grep -F _tmp_ | tr '\n' ' ')"; fi
   [ -e "$sw/TemporaryDirectory.hhhhhh/"$'\n' ] && ok "sweep: a lone entry named by a newline is not emptiness" || bad "newline-named entry removed"
   mkdir -p "$work/sweep/empty"; out=$(sweep "$work/sweep/empty" 2>&1); printf '%s' "$out" | grep -q "TemporaryDirectory.\* folders: 0; debris .*: 0" && ! printf '%s' "$out" | grep -q "of them debris-shaped" && ok "sweep: the young-count line is absent when nothing is young (0.4.56)" || bad "young line on an empty directory: $out"
   [ -f "$sw/keepme/file" ] && [ -d "$sw/keepme/instruments_nested.ktrace" ] && ok "sweep: an unrelated folder keeps its content, an old bundle below depth 1 included" || bad "keepme touched: $(ls -A "$sw/keepme")"
@@ -1523,7 +1580,7 @@ if run sweep; then echo "sweep"
   unplant; mkdir -p "$sw" "$work/sweep/xcode"; plant
   printf '#!/bin/bash\ncase "$*" in *Xcode*|*sourcekit*) exit 0 ;; *) exit 1 ;; esac\n' > "$work/sweep/xcode/pgrep"; chmod +x "$work/sweep/xcode/pgrep"
   out=$(PATH="$work/sweep/xcode:$PATH" bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?
-  if command -v lsof >/dev/null 2>&1; then [ $rc = 0 ] && [ ! -f "$sw/_Users_me_x.lock" ] && ! printf '%s' "$out" | grep -q "left alone this time" && ok "sweep: Xcode and sourcekit-lsp alone do not gate the lock files" || bad "Xcode gated the locks: rc=$rc $out"; fi
+  if has_lsof; then [ $rc = 0 ] && [ ! -f "$sw/_Users_me_x.lock" ] && ! printf '%s' "$out" | grep -q "left alone this time" && ok "sweep: Xcode and sourcekit-lsp alone do not gate the lock files" || bad "Xcode gated the locks: rc=$rc $out"; fi
   unplant; mkdir -p "$sw" "$work/sweep/trace"; plant
   printf '#!/bin/bash\ncase "$*" in *xctrace*) exit 0 ;; *) exit 1 ;; esac\n' > "$work/sweep/trace/pgrep"; chmod +x "$work/sweep/trace/pgrep"   # Instruments runs, no build tool
   out=$(PATH="$work/sweep/trace:$PATH" bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?
@@ -1534,10 +1591,24 @@ if run sweep; then echo "sweep"
   # The system's own binaries, not whatever sits first on PATH: a harness once put an rm wrapper there that could not find
   # the real rm inside this minimal PATH, and the folders stayed (a cloud container, 2026-11-21).
   for t in bash ls find rm rmdir wc tr cat sed sort head mkdir pwd dirname basename touch kill mkfifo sleep; do p=""; for d in /bin /usr/bin /usr/local/bin; do [ -x "$d/$t" ] && { p="$d/$t"; break; }; done; [ -n "$p" ] || p=$(command -v $t); [ -n "$p" ] && ln -sf "$p" "$work/sweep/nolsof/$t"; done
-  out=$(PATH="$work/sweep/nolsof" bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?
+  out=$(PATH="$work/sweep/nolsof" AGENT_TEAM_LSOF=none bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?   # AGENT_TEAM_LSOF=none: on a Mac the script would find /usr/sbin/lsof off the PATH (review 90)
   check "sweep without lsof: exits 0" $rc 0
   [ -f "$sw/_Users_me_x.lock" ] && printf '%s' "$out" | grep -q "lsof not found: lock files are left alone" && ok "sweep without lsof: lock files stay and the report says why" || bad "without lsof: $out / $(ls -A "$sw")"
   [ ! -d "$sw/TemporaryDirectory.aaaaaa" ] && ok "sweep without lsof: the folders are still swept" || bad "folders not swept without lsof"
+  # A named lsof that is not there: the locks are left alone and the report says so (review 90, round 4: a typo in the
+  # override made every held lock look stale).
+  unplant; mkdir -p "$sw"; plant; : > "$sw/_Users_me_x.lock"; touch -t 202001010000 "$sw/_Users_me_x.lock"
+  out=$(AGENT_TEAM_LSOF=/usr/sbin/lsfo bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?
+  [ $rc = 0 ] && [ -f "$sw/_Users_me_x.lock" ] && printf '%s' "$out" | grep -q "lsof not found: lock files are left alone" && printf '%s' "$out" | grep -q "AGENT_TEAM_LSOF names /usr/sbin/lsfo, which is not an absolute path to an executable file" && ok "sweep: an AGENT_TEAM_LSOF that names no executable keeps the locks and says so" || bad "nonexistent lsof override: rc $rc / $out"
+  unplant; mkdir -p "$sw"; plant; : > "$sw/_Users_me_x.lock"; touch -t 202001010000 "$sw/_Users_me_x.lock"
+  out=$(AGENT_TEAM_LSOF=/usr/sbin bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?
+  [ $rc = 0 ] && [ -f "$sw/_Users_me_x.lock" ] && printf '%s' "$out" | grep -q "AGENT_TEAM_LSOF names /usr/sbin, which is not an absolute path to an executable file" && ok "sweep: an AGENT_TEAM_LSOF that names the folder, not the binary, keeps the locks and says so (review 90, round 5)" || bad "folder as lsof override: rc $rc / $out"
+  # The fallback: lsof named by AGENT_TEAM_LSOF while PATH has none (the Mac's shell lacked /usr/sbin, 2026-12-31).
+  if lsof_path=$(command -v lsof 2>/dev/null); then
+    unplant; mkdir -p "$sw"; plant; : > "$sw/_Users_me_x.lock"; touch -t 202001010000 "$sw/_Users_me_x.lock"
+    out=$(PATH="$work/sweep/nolsof" AGENT_TEAM_LSOF="$lsof_path" bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?
+    [ $rc = 0 ] && [ ! -f "$sw/_Users_me_x.lock" ] && ! printf '%s' "$out" | grep -q "lsof not found" && ok "sweep: an lsof off the PATH, named by AGENT_TEAM_LSOF, is used (the /usr/sbin fallback's path)" || bad "the named lsof was not used: $out"
+  fi
   # The refusal, by message, not exit code (2 is also "no such directory"). //etc and // are what bash keeps of a doubled slash.
   # The given-name check (macOS: /etc given, /private/etc resolved) cannot be built here without root; /private/etc is tried for the Mac's run.
   ln -s /etc "$work/sweep/to-etc"; refused=1; for d in / // "$HOME" /usr //usr /etc /etc/ //etc "$work/sweep/to-etc"; do out=$(bash "$here/scripts/tmp-sweep.sh" --delete "$d" 2>&1); [ $? = 2 ] && printf '%s' "$out" | grep -q "refusing to sweep" || { refused=""; bad "sweep accepted $d: $out"; }; done; [ -z "$refused" ] || ok "sweep: refuses /, the home, system directories, with a trailing or a doubled slash, and a symlink to one"

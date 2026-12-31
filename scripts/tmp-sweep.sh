@@ -108,7 +108,13 @@ done < <(find "$dir" -mindepth 1 -maxdepth 1 -type d -name 'ibtoold-[0-9]*' -pri
 #    sourcekit-lsp are not on the gate's list: they run whenever Xcode is open, so with them the class never ran on
 #    such a machine (round 54, a shift's report); a lock one of them holds open is kept by the lsof check anyway.
 lk_all=0; lk_old=0; lk_gone=0; lk_note=""; lk_cands=()
-if ! command -v lsof >/dev/null 2>&1; then lk_note=" (lsof not found: lock files are left alone, since an open one cannot be told from a stale one)"
+# macOS keeps lsof in /usr/sbin, which a PATH may lack; AGENT_TEAM_LSOF names the binary, or "none" for a machine without one.
+case "${AGENT_TEAM_LSOF:-}" in none) lsof_bin="" ;; ?*) lsof_bin="$AGENT_TEAM_LSOF" ;;
+  *) lsof_bin=$(command -v lsof 2>/dev/null || true); [ -n "$lsof_bin" ] || { [ -x /usr/sbin/lsof ] && lsof_bin=/usr/sbin/lsof; } || true ;; esac
+# A named binary that is not there would fail silently and every held lock would look stale (review 90, round 4); a
+# folder passes -x, so the file test too (round 5: naming /usr/sbin instead of /usr/sbin/lsof is the natural slip).
+[ -z "$lsof_bin" ] || { [ -f "$lsof_bin" ] && [ -x "$lsof_bin" ]; } || { echo "tmp-sweep.sh: AGENT_TEAM_LSOF names $lsof_bin, which is not an absolute path to an executable file; working as if there were no lsof" >&2; lsof_bin=""; }
+if [ -z "$lsof_bin" ]; then lk_note=" (lsof not found: lock files are left alone, since an open one cannot be told from a stale one)"
 elif pgrep -x 'swift-build|swift-package|swift-frontend|swift-test|swift|xcodebuild' >/dev/null 2>&1; then
   lk_note=" (a Swift or Xcode build tool is running: lock files are left alone this time)"
 fi
@@ -123,7 +129,7 @@ if [ ${#lk_cands[@]} -gt 0 ]; then
   # lsof prints names with non-printable and, outside a UTF-8 locale, non-ASCII bytes escaped, so an open file whose
   # name it escaped would not match its candidate and would be removed. Every name lsof reports must be exactly one
   # of the candidates; otherwise the whole class is left alone this time (fail closed).
-  open_now=$(lsof -Fn -- "${lk_cands[@]}" 2>/dev/null | sed -n 's/^n//p') || true
+  open_now=$("$lsof_bin" -Fn -- "${lk_cands[@]}" 2>/dev/null | sed -n 's/^n//p') || true
   unmatched=""
   while IFS= read -r n; do
     [ -n "$n" ] || continue

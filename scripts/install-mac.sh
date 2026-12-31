@@ -38,10 +38,13 @@ if [ -n "$local_dir" ]; then
 else
   out=$(claude plugin marketplace add "$repo" 2>&1) || true
   printf '%s\n' "$out" | tail -1
-  if out=$(claude plugin install "agent-team@$mp_name" --scope user 2>&1); then
-    printf '%s\n' "$out" | tail -1; installed=1
-  elif printf '%s' "$out" | grep -qi "already installed"; then
-    out=$(claude plugin update agent-team 2>&1) || true
+  # "already installed" once came with a failing exit status and now (Claude Code 2.1.358, 2026-12-31) with a
+  # succeeding one, so the text decides, not the status: an installed plugin is updated, whatever install said.
+  rc=0; out=$(claude plugin install "agent-team@$mp_name" --scope user 2>&1) || rc=$?
+  if printf '%s' "$out" | grep -qi "already installed"; then
+    if out=$(claude plugin update "agent-team@$mp_name" 2>&1); then printf '%s\n' "$out" | tail -1; installed=1
+    else printf '%s\n' "$out" >&2; echo "plugin update failed; see above (the installed version stays active)" >&2; fi
+  elif [ "$rc" = 0 ]; then
     printf '%s\n' "$out" | tail -1; installed=1
   else
     printf '%s\n' "$out" >&2
