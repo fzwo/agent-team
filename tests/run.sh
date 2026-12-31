@@ -1604,7 +1604,8 @@ if run sweep; then echo "sweep"
   out=$(AGENT_TEAM_LSOF=/usr/sbin bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?
   [ $rc = 0 ] && [ -f "$sw/_Users_me_x.lock" ] && printf '%s' "$out" | grep -q "AGENT_TEAM_LSOF names /usr/sbin, which is not an absolute path to an executable file" && ok "sweep: an AGENT_TEAM_LSOF that names the folder, not the binary, keeps the locks and says so (review 90, round 5)" || bad "folder as lsof override: rc $rc / $out"
   # The fallback: lsof named by AGENT_TEAM_LSOF while PATH has none (the Mac's shell lacked /usr/sbin, 2026-12-31).
-  if lsof_path=$(command -v lsof 2>/dev/null); then
+  if ! lsof_path=$(command -v lsof 2>/dev/null); then echo "  skip sweep: an lsof off the PATH, named by AGENT_TEAM_LSOF (no lsof on the PATH to name)"
+  else
     unplant; mkdir -p "$sw"; plant; : > "$sw/_Users_me_x.lock"; touch -t 202001010000 "$sw/_Users_me_x.lock"
     out=$(PATH="$work/sweep/nolsof" AGENT_TEAM_LSOF="$lsof_path" bash "$here/scripts/tmp-sweep.sh" --delete "$sw" 2>&1); rc=$?
     [ $rc = 0 ] && [ ! -f "$sw/_Users_me_x.lock" ] && ! printf '%s' "$out" | grep -q "lsof not found" && ok "sweep: an lsof off the PATH, named by AGENT_TEAM_LSOF, is used (the /usr/sbin fallback's path)" || bad "the named lsof was not used: $out"
